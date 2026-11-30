@@ -2,12 +2,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ThemeProvider, useTheme } from "../lib/theme-context";
 
 function ThemedStack() {
   const { palette, mode } = useTheme();
   return (
     <>
+      {/* Per-theme icon style (light icons on the dark theme, dark on
+          light) so the system icons stay legible over the app
+          background in both themes. SDK 58's StatusBar has no
+          backgroundColor prop — the bar is transparent under
+          edge-to-edge and the screens' own bg shows through. */}
       <StatusBar style={mode === "light" ? "dark" : "light"} />
       <Stack
         screenOptions={{
@@ -51,10 +57,17 @@ function ThemedStack() {
 export default function RootLayout() {
   const [queryClient] = useState(() => new QueryClient());
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <ThemedStack />
-      </ThemeProvider>
-    </QueryClientProvider>
+    // SafeAreaProvider must wrap the whole tree: without it every
+    // useSafeAreaInsets() consumer (custom headers, the tab bar's own
+    // bottom-inset handling, full-screen overlays) sees zero insets,
+    // which on edge-to-edge Android (targetSdk 35+) leaves content
+    // under the status bar and navigation bar.
+    <SafeAreaProvider>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <ThemedStack />
+        </ThemeProvider>
+      </QueryClientProvider>
+    </SafeAreaProvider>
   );
 }

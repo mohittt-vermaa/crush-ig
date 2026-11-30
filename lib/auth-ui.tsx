@@ -9,6 +9,7 @@ import {
   View,
   type TextInputProps,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Glyph, GradientView } from "./components";
 import { usePalette } from "./theme-context";
 import type { Palette } from "./theme";
@@ -35,10 +36,17 @@ export function AuthShell({
   switchHref: "/auth/sign-in" | "/auth/sign-up";
 }) {
   const palette = usePalette();
+  const insets = useSafeAreaInsets();
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: palette.bg }}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[
+        styles.scrollContent,
+        // Keep the card clear of the status bar / nav bar when the
+        // content is taller than the viewport (small screens, keyboard
+        // open). Insets are ~0 on web.
+        { paddingTop: 20 + insets.top, paddingBottom: 20 + insets.bottom },
+      ]}
       keyboardShouldPersistTaps="handled"
     >
       <View

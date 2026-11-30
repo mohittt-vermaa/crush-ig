@@ -1,5 +1,6 @@
 import { Redirect, Tabs, router } from "expo-router";
 import { StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSessionGate } from "../../lib/auth-client";
 import { Glyph, LoadingView, OfflineBanner } from "../../lib/components";
 import { usePalette } from "../../lib/theme-context";
@@ -10,12 +11,25 @@ export default function TabsLayout() {
   // on it bounced new users back to sign-in. useSessionGate makes one
   // fresh getSession() call before declaring "guest".
   const palette = usePalette();
+  const insets = useSafeAreaInsets();
   const gate = useSessionGate();
   if (gate.status === "pending") return <LoadingView />;
   if (gate.status === "guest") return <Redirect href="/auth/sign-in" />;
 
   return (
-    <View style={{ flex: 1, backgroundColor: palette.bg }}>
+    // paddingTop = status-bar inset: every tab screen uses a custom
+    // header (headerShown: false), so the group wrapper is the one
+    // consistent place that keeps all of them — and the OfflineBanner
+    // above them — clear of the status bar on edge-to-edge Android.
+    // (Per-screen top padding would double-count whenever the banner
+    // is visible.) Insets are ~0 on web, so web layout is unchanged.
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: palette.bg,
+        paddingTop: insets.top,
+      }}
+    >
       <OfflineBanner />
       <Tabs
         screenOptions={{
@@ -24,6 +38,11 @@ export default function TabsLayout() {
           backgroundColor: palette.surface,
           borderTopColor: palette.border,
           borderTopWidth: 1,
+          // Grow the bar by the navigation-bar inset and pad the icons
+          // up out of it, so the bar never sits under the Android
+          // gesture / 3-button bar and content is never clipped by it.
+          height: 56 + insets.bottom,
+          paddingBottom: insets.bottom,
         },
         tabBarActiveTintColor: palette.text,
         tabBarInactiveTintColor: palette.muted,

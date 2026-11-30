@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { apiFetch, type MessageView } from "../../lib/api";
 import { EmptyView, ErrorView, LoadingView } from "../../lib/components";
 import { safetyProblem } from "../../lib/safety";
@@ -16,6 +17,7 @@ import { theme } from "../../lib/theme";
 
 export default function Chat() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +86,14 @@ export default function Chat() {
         />
       )}
       {error && <Text style={styles.error}>{error}</Text>}
-      <View style={styles.composer}>
+      <View
+        style={[
+          styles.composer,
+          // Keep the composer (and its Send button) above the Android
+          // navigation bar on edge-to-edge; ~0 inset on web.
+          { paddingBottom: Math.max(12, insets.bottom + 4) },
+        ]}
+      >
         <TextInput
           style={styles.input}
           placeholder="Message anonymously…"

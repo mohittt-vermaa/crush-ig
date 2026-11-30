@@ -9,6 +9,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { apiFetch, type StoryGroup } from "../../lib/api";
 import {
   AliasAvatar,
@@ -26,6 +27,7 @@ export default function StoryViewer() {
   const params = useLocalSearchParams<{ authorAlias: string }>();
   const alias = decodeURIComponent(params.authorAlias ?? "");
   const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(0);
 
   const query = useQuery({
@@ -55,7 +57,10 @@ export default function StoryViewer() {
     return (
       <View style={styles.screen}>
         <EmptyView message="This story has expired or doesn't exist anymore." />
-        <Pressable style={styles.closeBtn} onPress={() => router.back()}>
+        <Pressable
+          style={[styles.closeBtn, { top: insets.top + 16 }]}
+          onPress={() => router.back()}
+        >
           <Glyph name="close" size={22} />
         </Pressable>
       </View>
@@ -77,8 +82,9 @@ export default function StoryViewer() {
         <GradientView colors={pair} style={StyleSheet.absoluteFill} horizontal={false} />
       )}
 
-      {/* Progress segments */}
-      <View style={styles.segments}>
+      {/* Progress segments — padded below the status bar (full-screen
+          viewer, no native header; edge-to-edge Android). */}
+      <View style={[styles.segments, { paddingTop: insets.top + 14 }]}>
         {stories.map((s, i) => (
           <View key={s.id} style={styles.segmentTrack}>
             <View
@@ -106,7 +112,12 @@ export default function StoryViewer() {
           bottom on photo stories. */}
       {isPhoto ? (
         story.text ? (
-          <View style={styles.captionBar}>
+          <View
+            style={[
+              styles.captionBar,
+              { bottom: Math.max(34, insets.bottom + 10) },
+            ]}
+          >
             <Text style={styles.captionText}>{story.text}</Text>
           </View>
         ) : null

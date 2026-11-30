@@ -210,9 +210,12 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
     gap: 16,
   },
-  storyItem: { alignItems: "center", gap: 5, width: 68 },
+  // 78 wide (was 68): at 68 the own-story label truncated to
+  // "Your sto…" on Android — "Your story" now fits fully, and short
+  // alias names get the same headroom.
+  storyItem: { alignItems: "center", gap: 5, width: 78 },
   myStoryWrap: { position: "relative" },
-  storyAlias: { color: theme.muted, fontSize: 11, maxWidth: 68 },
+  storyAlias: { color: theme.muted, fontSize: 11, maxWidth: 78 },
   plusBadge: {
     position: "absolute",
     right: -2,

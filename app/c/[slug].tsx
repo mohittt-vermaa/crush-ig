@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getBaseUrl } from "../../lib/auth-client";
 import type { PublicLinkInfo } from "../../lib/api";
 import {
@@ -116,6 +117,13 @@ async function fetchLink(slug: string): Promise<PublicLinkInfo> {
 
 export default function PublicConfessionLink() {
   const palette = usePalette();
+  const insets = useSafeAreaInsets();
+  // Scroll padding that also clears the status bar / nav bar on
+  // edge-to-edge Android (this page has no native header). ~0 on web.
+  const scrollPadding = {
+    paddingTop: 20 + insets.top,
+    paddingBottom: 20 + insets.bottom,
+  };
   const { slug } = useLocalSearchParams<{ slug: string }>();
   const [body, setBody] = useState("");
   const [website, setWebsite] = useState(""); // honeypot — humans never see it
@@ -198,7 +206,7 @@ export default function PublicConfessionLink() {
     return (
       <ScrollView
         style={{ flex: 1, backgroundColor: palette.bg }}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, scrollPadding]}
       >
         <View
           style={[
@@ -253,7 +261,7 @@ export default function PublicConfessionLink() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: palette.bg }}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[styles.scrollContent, scrollPadding]}
       keyboardShouldPersistTaps="handled"
     >
       <GradientView colors={[from, to]} style={styles.header}>

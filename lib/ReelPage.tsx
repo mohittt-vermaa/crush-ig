@@ -10,6 +10,7 @@ import {
   View,
   type DimensionValue,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { FeedPost } from "./api";
 import {
   AliasAvatar,
@@ -119,6 +120,10 @@ export function ReelPage({
   active?: boolean;
 }) {
   const toggles = usePostToggles(post);
+  const insets = useSafeAreaInsets();
+  // Bottom-anchored text must clear the Android navigation bar on
+  // edge-to-edge (insets are ~0 on web, so 22 stands there).
+  const bottomPad = Math.max(22, insets.bottom + 6);
   const [muted, setMuted] = useState(true);
   const colors = post.gradientKey
     ? storyGradientPair(post.gradientKey)
@@ -201,6 +206,7 @@ export function ReelPage({
           width,
           backgroundColor: "#000",
           padding: 22,
+          paddingBottom: bottomPad,
           justifyContent: "flex-end",
         }}
       >
@@ -228,7 +234,13 @@ export function ReelPage({
     <GradientView
       colors={colors}
       horizontal={false}
-      style={{ height, width, padding: 22, justifyContent: "flex-end" }}
+      style={{
+        height,
+        width,
+        padding: 22,
+        paddingBottom: bottomPad,
+        justifyContent: "flex-end",
+      }}
     >
       {textBlock}
       {rail}
@@ -238,8 +250,12 @@ export function ReelPage({
 
 /** Header overlay (close button + title) shared by both reel scrollers. */
 export function ReelsHeader() {
+  const insets = useSafeAreaInsets();
   return (
-    <View style={styles.header} pointerEvents="box-none">
+    <View
+      style={[styles.header, { paddingTop: insets.top + 16 }]}
+      pointerEvents="box-none"
+    >
       <Pressable
         style={styles.closeBtn}
         onPress={() => router.back()}

@@ -49,6 +49,7 @@ export default function Chats() {
         <FlatList
           data={query.data.chats}
           keyExtractor={(c) => c.claimId}
+          contentContainerStyle={{ paddingBottom: 24 }}
           refreshing={query.isRefetching}
           onRefresh={() => query.refetch()}
           renderItem={({ item }) => (
