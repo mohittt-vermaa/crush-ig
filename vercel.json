@@ -1,0 +1,1 @@
+{"buildCommand":"expo export -p web","functions":{"api/index.ts":{"includeFiles":"dist/server/**","runtime":"@vercel/node@5.1.8"}},"outputDirectory":"dist/client","rewrites":[{"destination":"/api/index","source":"/(.*)"}]}

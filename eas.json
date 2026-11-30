@@ -1,0 +1,1 @@
+{"build":{"preview":{"android":{"buildType":"apk"},"distribution":"internal","env":{"EXPO_PUBLIC_API_URL":"https://crushconfess.vercel.app"}},"production":{"android":{"buildType":"app-bundle"},"env":{"EXPO_PUBLIC_API_URL":"https://crushconfess.vercel.app"}}},"cli":{"version":">= 27.11.0"}}
