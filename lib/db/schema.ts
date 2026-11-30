@@ -559,11 +559,74 @@ export const inboxReplies = pgTable(
  * Map, which reset on restart and differed per serverless instance).
  * Written atomically via INSERT ... ON CONFLICT in lib/rate-limit.ts.
  */
-export const rateLimits = pgTable("rate_limits", {
-  key: text("key").primaryKey(),
-  count: integer("count").notNull().default(0),
-  windowStart: timestamp("window_start").notNull().defaultNow(),
-});
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull().default(0),
+    windowStart: timestamp("window_start").notNull().defaultNow(),
+  },
+  (t) => [index("rate_limits_window_start_idx").on(t.windowStart)],
+);
+
+/**
+ * Durable moderation audit trail (re-audit 1.7/3.5). One row per admin
+ * action, written BEFORE the action is applied — deleting reported
+ * content cascade-deletes the report row itself, so the report table
+ * cannot be the history. `reportId` is deliberately NOT a foreign key:
+ * the audit row must survive the report's deletion. Target references
+ * are plain ids for the same reason.
+ */
+export const moderationActions = pgTable(
+  "moderation_actions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    adminUserId: text("admin_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    reportId: uuid("report_id"),
+    /** 'dismiss' | 'remove_content' | 'ban_author'. */
+    action: varchar("action", { length: 32 }).notNull(),
+    /** 'post' | 'message' | null (report had no surviving target). */
+    targetType: varchar("target_type", { length: 16 }),
+    targetId: uuid("target_id"),
+    targetAuthorId: text("target_author_id"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("moderation_actions_admin_idx").on(t.adminUserId),
+    index("moderation_actions_report_idx").on(t.reportId),
+    index("moderation_actions_created_idx").on(t.createdAt),
+  ],
+);
+
+/**
+ * Upload ownership records (re-audit 1.8/1.9). Every completed Blob
+ * upload gets a row (written by the upload route's onUploadCompleted
+ * from the token payload, and lazily at attach time for uploads whose
+ * callback never landed). Attaching a URL to a post/story/avatar is
+ * only allowed when the row's owner is the attaching user; account
+ * deletion deletes every blob listed here, attached or not — which is
+ * what finally covers orphaned uploads with random pathnames.
+ */
+export const uploads = pgTable(
+  "uploads",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    url: text("url").notNull().unique(),
+    pathname: text("pathname").notNull(),
+    /** True once the URL has been attached to a post/story/avatar. */
+    attached: boolean("attached").notNull().default(false),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("uploads_user_idx").on(t.userId),
+    index("uploads_url_idx").on(t.url),
+  ],
+);
 
 /** Feedback submitted from Settings → Feedback. Safety-screened text. */
 export const feedback = pgTable(

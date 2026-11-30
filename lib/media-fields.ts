@@ -12,10 +12,25 @@ import { MEDIA_TYPES } from "./db/schema";
  */
 export const BLOB_HOST_SUFFIX = ".public.blob.vercel-storage.com";
 
+/**
+ * The EXACT public hostname of this project's Blob store
+ * (crushig-media, store_lw6RUPAJoVosUW4c). Re-audit 1.8: the old
+ * suffix check accepted ANY Vercel Blob store, so a URL from someone
+ * else's store passed as "uploaded to Crush IG". An exact host can be
+ * overridden with the BLOB_STORE_HOSTNAME env var if the store is
+ * ever recreated.
+ */
+export const DEFAULT_BLOB_HOSTNAME =
+  "lw6rupajovosuw4c.public.blob.vercel-storage.com";
+
+export function blobStoreHostname(): string {
+  return process.env.BLOB_STORE_HOSTNAME?.trim() || DEFAULT_BLOB_HOSTNAME;
+}
+
 export function isBlobMediaUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && url.hostname.endsWith(BLOB_HOST_SUFFIX);
+    return url.protocol === "https:" && url.hostname === blobStoreHostname();
   } catch {
     return false;
   }

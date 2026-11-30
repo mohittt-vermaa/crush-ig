@@ -18,6 +18,7 @@ import { toFeedItems } from "../../lib/post-view";
 import { todaysPrompt } from "../../lib/prompts";
 import { rateLimit } from "../../lib/rate-limit";
 import { assertSafeContent } from "../../lib/safety";
+import { attachUpload } from "../../lib/uploads";
 import { storyGradientKeys } from "../../lib/theme";
 
 const createPostSchema = z.object({
@@ -101,6 +102,11 @@ export async function POST(request: Request) {
     }
 
     const db = getDb();
+    // Upload ownership (re-audit 1.8): a tracked upload that belongs
+    // to someone else can't be attached to my post.
+    if (body.mediaUrl && !(await attachUpload(db, user.id, body.mediaUrl))) {
+      return jsonError(400, "That file wasn't uploaded by you.");
+    }
     const [post] = await db
       .insert(posts)
       .values({

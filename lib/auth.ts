@@ -24,16 +24,34 @@ export const EMAIL_VERIFICATION_ENABLED =
   process.env.EMAIL_VERIFICATION === "on" && !!process.env.BREVO_API_KEY;
 
 /**
- * Sends the verification email through Brevo's transactional API.
- * Only ever invoked by Better Auth when EMAIL_VERIFICATION_ENABLED —
- * the early return is belt-and-braces so a stray call can never send
- * mail (or fail sign-up) while the gate is off.
+ * Whether transactional email can actually be sent at all (Brevo API
+ * key + a verified sender address). Password reset depends on this —
+ * the client reads it via /api/auth-config and shows a "coming soon"
+ * note instead of pretending to send when it's false.
  */
-async function sendVerificationEmailViaBrevo(input: {
-  user: { email: string };
-  url: string;
+export const EMAIL_SENDING_CONFIGURED =
+  !!process.env.BREVO_API_KEY && !!process.env.BREVO_SENDER_EMAIL;
+
+/**
+ * Google sign-in is wired but env-gated: the social provider is only
+ * registered when BOTH Google Cloud credentials are present, so the
+ * app boots and email login works untouched before Mohit completes
+ * the Google Cloud step. The client reads this via /api/auth-config
+ * and shows a "coming soon" toast while it's false.
+ */
+export const GOOGLE_SIGN_IN_ENABLED =
+  !!process.env.GOOGLE_CLIENT_ID && !!process.env.GOOGLE_CLIENT_SECRET;
+
+/** The Google OAuth client secret value (env-only; never logged). */
+const GOOGLE_OAUTH_SECRET: string | undefined =
+  process.env.GOOGLE_CLIENT_SECRET;
+
+/** Shared Brevo transactional send. Callers gate on the consts above. */
+async function sendBrevoEmail(input: {
+  to: string;
+  subject: string;
+  htmlContent: string;
 }): Promise<void> {
-  if (!EMAIL_VERIFICATION_ENABLED) return;
   const res = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: {
@@ -46,24 +64,67 @@ async function sendVerificationEmailViaBrevo(input: {
         email: process.env.BREVO_SENDER_EMAIL,
         name: "Crush IG",
       },
-      to: [{ email: input.user.email }],
-      subject: "Verify your Crush IG email",
-      htmlContent: [
-        "<html><body>",
-        "<p>Welcome to Crush IG 💌</p>",
-        "<p>Tap the link below to verify your email address and finish signing up:</p>",
-        `<p><a href="${input.url}">Verify your email</a></p>`,
-        "<p>If you didn't create a Crush IG account, you can ignore this email.</p>",
-        "</body></html>",
-      ].join(""),
+      to: [{ email: input.to }],
+      subject: input.subject,
+      htmlContent: input.htmlContent,
     }),
   });
   if (!res.ok) {
     // Surfaced in server logs; Better Auth treats a throw here as a
     // failed send. Log the status only — never the API key.
-    console.error(`Brevo verification send failed: HTTP ${res.status}`);
-    throw new Error("Could not send the verification email.");
+    console.error(`Brevo send failed (${input.subject}): HTTP ${res.status}`);
+    throw new Error("Could not send the email.");
   }
+}
+
+/**
+ * Sends the verification email through Brevo's transactional API.
+ * Only ever invoked by Better Auth when EMAIL_VERIFICATION_ENABLED —
+ * the early return is belt-and-braces so a stray call can never send
+ * mail (or fail sign-up) while the gate is off.
+ */
+async function sendVerificationEmailViaBrevo(input: {
+  user: { email: string };
+  url: string;
+}): Promise<void> {
+  if (!EMAIL_VERIFICATION_ENABLED) return;
+  await sendBrevoEmail({
+    to: input.user.email,
+    subject: "Verify your Crush IG email",
+    htmlContent: [
+      "<html><body>",
+      "<p>Welcome to Crush IG 💌</p>",
+      "<p>Tap the link below to verify your email address and finish signing up:</p>",
+      `<p><a href="${input.url}">Verify your email</a></p>`,
+      "<p>If you didn't create a Crush IG account, you can ignore this email.</p>",
+      "</body></html>",
+    ].join(""),
+  });
+}
+
+/**
+ * Password-reset email (Better Auth request-password-reset flow).
+ * No-ops while email sending isn't configured — the client never
+ * offers the flow in that state (it gates on /api/auth-config), so
+ * this is belt-and-braces, same pattern as verification.
+ */
+async function sendResetPasswordViaBrevo(input: {
+  user: { email: string };
+  url: string;
+}): Promise<void> {
+  if (!EMAIL_SENDING_CONFIGURED) return;
+  await sendBrevoEmail({
+    to: input.user.email,
+    subject: "Reset your Crush IG password",
+    htmlContent: [
+      "<html><body>",
+      "<p>We got a request to reset your Crush IG password.</p>",
+      "<p>Tap the link below to choose a new one:</p>",
+      `<p><a href="${input.url}">Reset my password</a></p>`,
+      "<p>If you didn't ask for this, you can ignore this email — your password stays the same.</p>",
+      "</body></html>",
+    ].join(""),
+  });
 }
 
 /**
@@ -111,8 +172,26 @@ export function createAuth(request?: Request) {
         verification: schema.verification,
       },
     }),
+    // Google social sign-in — registered ONLY when both Google Cloud
+    // credentials are in the environment (see GOOGLE_SIGN_IN_ENABLED).
+    ...(GOOGLE_SIGN_IN_ENABLED
+      ? {
+          socialProviders: {
+            google: {
+              clientId: process.env.GOOGLE_CLIENT_ID as string,
+              clientSecret: GOOGLE_OAUTH_SECRET as string,
+            },
+          },
+        }
+      : {}),
     emailAndPassword: {
       enabled: true,
+      // Password reset: the endpoint is always wired; the sender
+      // no-ops until Brevo is configured (EMAIL_SENDING_CONFIGURED),
+      // and the client hides the flow behind the same flag.
+      sendResetPassword: async ({ user, url }) => {
+        await sendResetPasswordViaBrevo({ user, url });
+      },
       // Email verification is env-gated (EMAIL_VERIFICATION_ENABLED):
       // while off — the default — accounts work immediately (combined
       // log-in/sign-up form: first use of an email creates the account).

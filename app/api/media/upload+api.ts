@@ -4,7 +4,9 @@ import {
   jsonError,
   requireUser,
 } from "../../../lib/api-helpers";
+import { getDb } from "../../../lib/db";
 import { rateLimit } from "../../../lib/rate-limit";
+import { recordUpload } from "../../../lib/uploads";
 
 /**
  * POST /api/media/upload — Vercel Blob client-upload token route.
@@ -85,9 +87,23 @@ export async function POST(request: Request) {
             tokenPayload: JSON.stringify({ userId: user.id }),
           };
         },
-        onUploadCompleted: async () => {
-          // Nothing to persist here: the client saves the returned blob
-          // URL on the post/story it creates next.
+        onUploadCompleted: async ({ blob, tokenPayload }) => {
+          // Persist upload ownership (re-audit 1.8/1.9): the token
+          // payload carries the uploader's user id, so every finished
+          // upload is attributable — attach-time checks and account
+          // deletion both read this table. A failure here must not
+          // fail the callback (Vercel would retry it); attachUpload()
+          // lazily backfills any row this misses.
+          try {
+            const payload = tokenPayload
+              ? (JSON.parse(tokenPayload) as { userId?: string })
+              : {};
+            if (payload.userId) {
+              await recordUpload(getDb(), payload.userId, blob.url, blob.pathname);
+            }
+          } catch (err) {
+            console.error("Failed to record upload ownership:", err);
+          }
         },
       });
       return Response.json(jsonResponse);

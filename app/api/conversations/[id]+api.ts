@@ -1,7 +1,8 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   handleRouteError,
+  isBlockedEitherWay,
   isUuid,
   jsonError,
   requireUser,
@@ -56,6 +57,14 @@ export async function GET(request: Request, { id }: { id: string }) {
     if (!mine || mine.status === "declined") {
       return jsonError(404, "That conversation no longer exists.");
     }
+    // Block enforcement (re-audit 1.3/2.2): a blocked 1:1 is invisible.
+    if (!conv.isGroup) {
+      const members = await membersWithProfiles(db, id);
+      const other = members.find((m) => m.member.userId !== user.id);
+      if (other && (await isBlockedEitherWay(user.id, other.member.userId))) {
+        return jsonError(404, "That conversation no longer exists.");
+      }
+    }
 
     const summary = await conversationSummary(db, user.id, conv, mine);
     const rows = await conversationMessages(db, id);
@@ -106,15 +115,33 @@ export async function POST(request: Request, { id }: { id: string }) {
       return jsonError(403, "Accept the request before you reply.");
     }
 
+    let pendingCapApplies = false;
     if (!conv.isGroup) {
       const members = await membersWithProfiles(db, id);
       const other = members.find((m) => m.member.userId !== user.id)?.member;
+      // Block enforcement (re-audit 1.3/2.2): no sends across a block.
+      if (other && (await isBlockedEitherWay(user.id, other.userId))) {
+        return jsonError(403, "You can't message this person.");
+      }
       if (other?.status === "declined") {
         return jsonError(403, "This conversation is closed.");
       }
       if (other?.status === "request_pending") {
-        // I'm the requester in a still-pending request: 3-message cap.
-        const sentCount = await db
+        pendingCapApplies = true;
+      }
+    }
+
+    let message: typeof dmMessages.$inferSelect;
+    if (pendingCapApplies) {
+      // I'm the requester in a still-pending request: the 3-message
+      // cap is enforced atomically (re-audit 2.4) — lock my membership
+      // row, then count + insert in the same transaction, so
+      // concurrent sends can't each slip under the cap.
+      const inserted = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`SELECT id FROM conversation_members WHERE conversation_id = ${id} AND user_id = ${user.id} FOR UPDATE`,
+        );
+        const sent = await tx
           .select({ id: dmMessages.id })
           .from(dmMessages)
           .where(
@@ -123,19 +150,27 @@ export async function POST(request: Request, { id }: { id: string }) {
               eq(dmMessages.senderId, user.id),
             ),
           );
-        if (sentCount.length >= PENDING_MESSAGE_LIMIT) {
-          return jsonError(
-            403,
-            "You can send up to 3 messages until they accept your request.",
-          );
-        }
+        if (sent.length >= PENDING_MESSAGE_LIMIT) return null;
+        const [row] = await tx
+          .insert(dmMessages)
+          .values({ conversationId: id, senderId: user.id, text: body.text })
+          .returning();
+        return row;
+      });
+      if (!inserted) {
+        return jsonError(
+          403,
+          "You can send up to 3 messages until they accept your request.",
+        );
       }
+      message = inserted;
+    } else {
+      const [row] = await db
+        .insert(dmMessages)
+        .values({ conversationId: id, senderId: user.id, text: body.text })
+        .returning();
+      message = row;
     }
-
-    const [message] = await db
-      .insert(dmMessages)
-      .values({ conversationId: id, senderId: user.id, text: body.text })
-      .returning();
 
     return Response.json(
       {
@@ -156,8 +191,12 @@ export async function POST(request: Request, { id }: { id: string }) {
 }
 
 /**
- * DELETE /api/conversations/:id — leave the conversation (removes my
- * membership). Works for groups and 1:1s alike.
+ * DELETE /api/conversations/:id — leave the conversation.
+ * Groups: removes only my membership (normal per-member leave).
+ * 1:1s: closes the conversation for BOTH sides (re-audit 2.1) — the
+ * conversation row is deleted and its messages/memberships cascade,
+ * so the other person isn't left with a ghost thread they can still
+ * post into. Only a member can close a 1:1 this way.
  */
 export async function DELETE(request: Request, { id }: { id: string }) {
   try {
@@ -167,6 +206,12 @@ export async function DELETE(request: Request, { id }: { id: string }) {
     if (!isUuid(id)) return jsonError(400, "Invalid conversation id.");
 
     const db = getDb();
+    const conv = await loadConversation(id);
+    const mine = conv ? await myMembership(db, id, user.id) : null;
+    if (conv && mine && !conv.isGroup) {
+      await db.delete(conversations).where(eq(conversations.id, id));
+      return Response.json({ ok: true });
+    }
     await db
       .delete(conversationMembers)
       .where(

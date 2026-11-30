@@ -275,8 +275,24 @@ export default function Profile() {
         </Pressable>
         <View style={styles.statsRow}>
           <Stat value={stats.posts} label="Posts" />
-          <Stat value={stats.followers} label="Followers" />
-          <Stat value={stats.following} label="Following" />
+          <Stat
+            value={stats.followers}
+            label="Followers"
+            onPress={() =>
+              router.push(
+                `/connections/${encodeURIComponent(profile.alias)}?tab=followers`,
+              )
+            }
+          />
+          <Stat
+            value={stats.following}
+            label="Following"
+            onPress={() =>
+              router.push(
+                `/connections/${encodeURIComponent(profile.alias)}?tab=following`,
+              )
+            }
+          />
         </View>
       </View>
       <Text style={styles.alias}>{profile.alias}</Text>
@@ -717,12 +733,26 @@ export default function Profile() {
   );
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
-  return (
-    <View style={styles.stat}>
+function Stat({
+  value,
+  label,
+  onPress,
+}: {
+  value: number;
+  label: string;
+  onPress?: () => void;
+}) {
+  const inner = (
+    <>
       <Text style={styles.statValue}>{value}</Text>
       <Text style={styles.statLabel}>{label}</Text>
-    </View>
+    </>
+  );
+  if (!onPress) return <View style={styles.stat}>{inner}</View>;
+  return (
+    <Pressable style={styles.stat} onPress={onPress} hitSlop={6}>
+      {inner}
+    </Pressable>
   );
 }
 

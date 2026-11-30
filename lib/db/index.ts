@@ -27,3 +27,13 @@ export function getDb(): NodePgDatabase<typeof schema> {
 }
 
 export { schema };
+
+/** The transaction handle handed to a `db.transaction()` callback. */
+export type DbTx = Parameters<Parameters<NodePgDatabase<typeof schema>["transaction"]>[0]>[0];
+
+/**
+ * Anything the query helpers can run against: the root database or a
+ * transaction. Lets lib functions (e.g. lib/conversations) be called
+ * inside a transaction without casts.
+ */
+export type DbLike = NodePgDatabase<typeof schema> | DbTx;

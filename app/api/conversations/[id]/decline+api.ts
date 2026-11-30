@@ -23,23 +23,27 @@ export async function POST(request: Request, { id }: { id: string }) {
     if (!isUuid(id)) return jsonError(400, "Invalid conversation id.");
 
     const db = getDb();
-    const mine = await myMembership(db, id, user.id);
-    if (!mine || mine.status === "declined") {
-      return jsonError(404, "That conversation no longer exists.");
-    }
-    if (mine.status !== "request_pending") {
-      return jsonError(400, "Only a pending request can be declined.");
-    }
-
-    await db
+    // Atomic transition (re-audit 2.3): a single conditional UPDATE
+    // that only fires while the row is still 'request_pending' — a
+    // concurrent accept can't also succeed against the same request.
+    const updated = await db
       .update(conversationMembers)
       .set({ status: "declined", declinedAt: new Date() })
       .where(
         and(
           eq(conversationMembers.conversationId, id),
           eq(conversationMembers.userId, user.id),
+          eq(conversationMembers.status, "request_pending"),
         ),
-      );
+      )
+      .returning({ id: conversationMembers.id });
+    if (updated.length === 0) {
+      const mine = await myMembership(db, id, user.id);
+      if (!mine || mine.status === "declined") {
+        return jsonError(404, "That conversation no longer exists.");
+      }
+      return jsonError(409, "This request was already handled.");
+    }
     return Response.json({ ok: true });
   } catch (err) {
     return handleRouteError(err);

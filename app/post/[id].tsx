@@ -262,7 +262,14 @@ function PostDetailBody({
       {/* Author row */}
       <View style={styles.authorRow}>
         <AliasAvatar alias={post.authorAlias} imageUrl={post.authorAvatarUrl} size={46} ring />
-        <View style={{ flex: 1 }}>
+        <Pressable
+          style={{ flex: 1 }}
+          onPress={() =>
+            router.push(
+              `/connections/${encodeURIComponent(post.authorAlias)}?tab=followers`,
+            )
+          }
+        >
           <Text style={styles.authorAlias}>{post.authorAlias}</Text>
           <Text style={styles.meta}>
             {followerCount} follower{followerCount === 1 ? "" : "s"} ·{" "}
@@ -273,7 +280,7 @@ function PostDetailBody({
               {post.authorBio}
             </Text>
           ) : null}
-        </View>
+        </Pressable>
         {!post.isMine && (
           <Pressable
             onPress={() => follow.mutate()}

@@ -1,6 +1,7 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
+  blockedPeerIds,
   handleRouteError,
   isBlockedEitherWay,
   jsonError,
@@ -88,6 +89,8 @@ export async function GET(request: Request) {
         ),
       );
 
+    const blocked = new Set(await blockedPeerIds(user.id));
+
     const active: Awaited<ReturnType<typeof conversationSummary>>[] = [];
     const requests: (Awaited<ReturnType<typeof conversationSummary>> & {
       messages: { id: string; text: string; createdAt: string }[];
@@ -100,6 +103,10 @@ export async function GET(request: Request) {
       if (!row.conversation.isGroup) {
         const members = await membersWithProfiles(db, row.conversation.id);
         if (members.some((m) => m.member.status === "declined")) continue;
+        // Block enforcement (re-audit 1.3/2.2): if either side has
+        // blocked the other, the 1:1 disappears from the list.
+        const other = members.find((m) => m.member.userId !== user.id);
+        if (other && blocked.has(other.member.userId)) continue;
       }
       const summary = await conversationSummary(
         db,
@@ -136,65 +143,81 @@ export async function GET(request: Request) {
   }
 }
 
-/** Create (or revive) a 1:1 conversation in request-pending state. */
+/**
+ * Create (or revive) a 1:1 conversation in request-pending state.
+ *
+ * The whole find-or-create runs in ONE transaction serialized by a
+ * Postgres advisory lock keyed on the canonical (sorted) user pair
+ * (re-audit 2.5): two concurrent creates for the same pair can no
+ * longer both miss the lookup and insert duplicate conversations.
+ */
 async function createOrReviveOneToOne(
   db: Db,
   me: string,
   targetId: string,
 ) {
-  const existing = await findOneToOne(db, me, targetId);
-  if (existing) {
-    const members = await membersWithProfiles(db, existing.id);
-    const myRow = members.find((m) => m.member.userId === me)?.member;
-    const theirRow = members.find((m) => m.member.userId === targetId)?.member;
-    if (!myRow || !theirRow) return existing;
+  const [lo, hi] = me < targetId ? [me, targetId] : [targetId, me];
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext(${"dm:" + lo + ":" + hi}))`,
+    );
 
-    // They declined me and the 7-day cooldown is still running.
-    if (
-      theirRow.status === "declined" &&
-      theirRow.declinedAt &&
-      Date.now() - theirRow.declinedAt.getTime() < DECLINE_COOLDOWN_MS
-    ) {
-      return null; // signals cooldown → caller 403s
-    }
-    if (theirRow.status === "declined" || myRow.status === "declined") {
-      // Cooldown over (or I was the one who declined and now I'm
-      // reaching out): restart the request with me as the requester.
-      await db
-        .update(conversations)
-        .set({ createdBy: me })
-        .where(eq(conversations.id, existing.id));
-      await db
-        .update(conversationMembers)
-        .set({ status: "active", declinedAt: null })
-        .where(
-          and(
-            eq(conversationMembers.conversationId, existing.id),
-            eq(conversationMembers.userId, me),
-          ),
-        );
-      await db
-        .update(conversationMembers)
-        .set({ status: "request_pending", declinedAt: null })
-        .where(
-          and(
-            eq(conversationMembers.conversationId, existing.id),
-            eq(conversationMembers.userId, targetId),
-          ),
-        );
-    }
-    return existing;
-  }
+    const existing = await findOneToOne(tx, me, targetId);
+    if (existing) {
+      const members = await membersWithProfiles(tx, existing.id);
+      const myRow = members.find((m) => m.member.userId === me)?.member;
+      const theirRow = members.find(
+        (m) => m.member.userId === targetId,
+      )?.member;
+      if (!myRow || !theirRow) return existing;
 
-  const [conv] = await db
-    .insert(conversations)
-    .values({ isGroup: false, title: null, createdBy: me })
-    .returning();
-  await db.insert(conversationMembers).values([
-    { conversationId: conv.id, userId: me, status: "active" },
-    { conversationId: conv.id, userId: targetId, status: "request_pending" },
-  ]);
-  return conv;
+      // They declined me and the 7-day cooldown is still running.
+      if (
+        theirRow.status === "declined" &&
+        theirRow.declinedAt &&
+        Date.now() - theirRow.declinedAt.getTime() < DECLINE_COOLDOWN_MS
+      ) {
+        return null; // signals cooldown → caller 403s
+      }
+      if (theirRow.status === "declined" || myRow.status === "declined") {
+        // Cooldown over (or I was the one who declined and now I'm
+        // reaching out): restart the request with me as the requester.
+        await tx
+          .update(conversations)
+          .set({ createdBy: me })
+          .where(eq(conversations.id, existing.id));
+        await tx
+          .update(conversationMembers)
+          .set({ status: "active", declinedAt: null })
+          .where(
+            and(
+              eq(conversationMembers.conversationId, existing.id),
+              eq(conversationMembers.userId, me),
+            ),
+          );
+        await tx
+          .update(conversationMembers)
+          .set({ status: "request_pending", declinedAt: null })
+          .where(
+            and(
+              eq(conversationMembers.conversationId, existing.id),
+              eq(conversationMembers.userId, targetId),
+            ),
+          );
+      }
+      return existing;
+    }
+
+    const [conv] = await tx
+      .insert(conversations)
+      .values({ isGroup: false, title: null, createdBy: me })
+      .returning();
+    await tx.insert(conversationMembers).values([
+      { conversationId: conv.id, userId: me, status: "active" },
+      { conversationId: conv.id, userId: targetId, status: "request_pending" },
+    ]);
+    return conv;
+  });
 }
 
 /**
@@ -287,18 +310,29 @@ export async function POST(request: Request) {
       return jsonError(400, "A group needs at least 2 other people.");
     }
 
-    const [conv] = await db
-      .insert(conversations)
-      .values({ isGroup: true, title: body.title, createdBy: user.id })
-      .returning();
-    await db.insert(conversationMembers).values([
-      { conversationId: conv.id, userId: user.id, status: "active" as const },
-      ...memberIds.map((userId) => ({
-        conversationId: conv.id,
-        userId,
-        status: "active" as const,
-      })),
-    ]);
+    // Group + all memberships in ONE transaction (re-audit 2.6): a
+    // failure part-way can no longer leave an orphan conversation or
+    // a partial member list. Members still join 'active' — auto-add
+    // is the product decision; eligibility was checked above.
+    const conv = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(conversations)
+        .values({ isGroup: true, title: body.title, createdBy: user.id })
+        .returning();
+      await tx.insert(conversationMembers).values([
+        {
+          conversationId: created.id,
+          userId: user.id,
+          status: "active" as const,
+        },
+        ...memberIds.map((userId) => ({
+          conversationId: created.id,
+          userId,
+          status: "active" as const,
+        })),
+      ]);
+      return created;
+    });
     return Response.json({ conversationId: conv.id }, { status: 201 });
   } catch (err) {
     return handleRouteError(err);

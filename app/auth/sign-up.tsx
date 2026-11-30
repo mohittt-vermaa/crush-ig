@@ -1,23 +1,78 @@
+import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { AuthButton, AuthField, AuthShell } from "../../lib/auth-ui";
-import { authClient, signUp } from "../../lib/auth-client";
+import {
+  AuthButton,
+  AuthField,
+  AuthShell,
+  GoogleAuthButton,
+  OrDivider,
+} from "../../lib/auth-ui";
+import {
+  authClient,
+  fetchAuthConfig,
+  signInWithGoogle,
+  signUp,
+} from "../../lib/auth-client";
+import { Toast, useToast } from "../../lib/components";
 import { usePalette } from "../../lib/theme-context";
 
 /**
- * Guided sign-up (same visual language as Log in). The Log in form alone
- * also creates accounts — this screen exists for people who prefer the
- * explicit path with a password confirmation.
+ * Guided sign-up — the ONLY place accounts are created (split flows).
+ * Same Instagram-style layout as Log in: fields with a password
+ * strength hint, the gradient primary button, OR divider, the Google
+ * row, and the bottom "Already have an account? Log in" bar.
  */
+
+/** 0–4 strength score from length + character variety. */
+function passwordStrength(pw: string): { score: number; label: string } {
+  let score = 0;
+  if (pw.length >= 8) score++;
+  if (pw.length >= 12) score++;
+  if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score++;
+  if (/\d/.test(pw)) score++;
+  if (/[^A-Za-z0-9]/.test(pw)) score++;
+  const capped = Math.min(score, 4);
+  return {
+    score: capped,
+    label: ["Too weak", "Weak", "Fair", "Good", "Strong"][capped],
+  };
+}
+
+const STRENGTH_COLORS = ["#DC2626", "#DC2626", "#D97706", "#65A30D", "#16A34A"];
 export default function SignUp() {
   const palette = usePalette();
+  const { toast, showToast } = useToast();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  const configQuery = useQuery({
+    queryKey: ["auth-config"],
+    queryFn: fetchAuthConfig,
+    staleTime: 5 * 60 * 1000,
+  });
+  const googleEnabled = configQuery.data?.googleEnabled === true;
+
+  async function onGoogle() {
+    if (!googleEnabled) {
+      showToast("Google sign-in coming soon");
+      return;
+    }
+    setGoogleBusy(true);
+    try {
+      await signInWithGoogle();
+    } catch {
+      showToast("Couldn't open Google sign-in. Try again.");
+    } finally {
+      setGoogleBusy(false);
+    }
+  }
 
   const trimmedEmail = email.trim();
   const formValid =
@@ -74,7 +129,10 @@ export default function SignUp() {
     }
   }
 
+  const strength = passwordStrength(password);
+
   return (
+    <>
     <AuthShell
       subtitle="You'll get a random anonymous alias (like “Secret Admirer #4821”). That's all anyone will ever see."
       switchPrompt="Already have an account?"
@@ -110,6 +168,32 @@ export default function SignUp() {
             : null
         }
       />
+      {password.length > 0 && (
+        <View style={styles.strengthWrap}>
+          <View
+            style={[
+              styles.strengthTrack,
+              { backgroundColor: palette.surfaceAlt },
+            ]}
+          >
+            <View
+              style={[
+                styles.strengthFill,
+                {
+                  width: `${Math.max(strength.score, 1) * 25}%`,
+                  backgroundColor: STRENGTH_COLORS[strength.score],
+                },
+              ]}
+            />
+          </View>
+          <Text style={[styles.strengthText, { color: palette.muted }]}>
+            Password strength: {strength.label}
+            {strength.score < 3
+              ? " — mix upper & lower case, numbers, and symbols to strengthen it."
+              : ""}
+          </Text>
+        </View>
+      )}
       <AuthField
         label="Confirm password"
         palette={palette}
@@ -157,16 +241,32 @@ export default function SignUp() {
         onPress={onSubmit}
         palette={palette}
       />
+      <OrDivider palette={palette} />
+      <GoogleAuthButton
+        label="Sign up with Google"
+        busy={googleBusy}
+        onPress={onGoogle}
+        palette={palette}
+      />
       <Text style={[styles.helper, { color: palette.muted }]}>
-        No name needed, no email verification — you get an anonymous alias
-        automatically.
+        No name needed — you get an anonymous alias automatically.
       </Text>
     </AuthShell>
+    <Toast toast={toast} />
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   error: { fontSize: 13, lineHeight: 18 },
+  strengthWrap: { gap: 6, marginTop: -6 },
+  strengthTrack: {
+    height: 5,
+    borderRadius: 999,
+    overflow: "hidden",
+  },
+  strengthFill: { height: "100%", borderRadius: 999 },
+  strengthText: { fontSize: 12, lineHeight: 17 },
   noticeBox: {
     borderWidth: 1,
     borderRadius: 12,

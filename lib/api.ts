@@ -132,6 +132,16 @@ export interface CloseFriendCandidate {
   isCloseFriend: boolean;
 }
 
+/** One row of a followers/following list (GET .../connections). */
+export interface ConnectionProfile {
+  alias: string;
+  avatarUrl: string | null;
+  bio: string | null;
+  /** Whether the viewer follows this person. */
+  isFollowing: boolean;
+  isMe: boolean;
+}
+
 export interface HighlightView {
   id: string;
   title: string;

@@ -41,8 +41,17 @@ function normalizeForScan(text: string): string {
  * into the digit itself.
  */
 function compactDigitRuns(text: string): string {
-  return text.replace(/(\d)[\s().\-–—]+/g, "$1");
+  return text.replace(/(\d)[\s().,\-–—]+/g, "$1");
 }
+
+/**
+ * TLDs treated as "that's a domain" when they appear in a bare domain
+ * ("example.xyz"), a slashed domain ("example.com/x"), or a spelled-out
+ * domain ("example dot com"). Covers the common generics, the shortener
+ * TLDs, and major country codes (re-audit 1.2: the old list was ten).
+ */
+const TLD_SET =
+  "com|net|org|io|me|co|in|app|dev|xyz|info|online|site|live|store|tech|biz|pro|tv|cc|ly|gl|gg|gd|at|to|fm|am|us|uk|au|ca|de|fr|jp|br|pk|bd|lk|np|ae|sa|ng|ke|za|edu|gov|su|ru|cn|kr|it|es|nl|se|no|dk|fi|pl|tr|id|my|sg|ph|vn|th";
 
 const PHONE_MESSAGE =
   "Phone numbers aren't allowed — keep everything inside the app.";
@@ -58,23 +67,51 @@ const RULES: { pattern: RegExp; message: string }[] = [
     message: "Links aren't allowed.",
   },
   {
-    pattern: /\b[a-z0-9-]+\.(com|net|org|io|me|co|in|app|dev|xyz)\/\S*/i,
+    pattern: new RegExp(`\\b[a-z0-9-]+\\.(${TLD_SET})/\\S*`, "i"),
     message: "Links aren't allowed.",
+  },
+  {
+    // Bare domain with no scheme or path: "check example.xyz sometime"
+    pattern: new RegExp(`\\b[a-z0-9-]+\\.(${TLD_SET})\\b`, "i"),
+    message: "Links aren't allowed.",
+  },
+  {
+    // URL shorteners written as plain words: "bit.ly", "t.co", "tinyurl"
+    pattern:
+      /\b(bit\.ly|t\.co|tinyurl(\.com)?|rb\.gg|cutt\.ly|is\.gd|buff\.ly|shorturl\.at|rebrand\.ly|bl\.ink)\b/i,
+    message: LINK_MESSAGE,
   },
   {
     pattern: /@[A-Za-z0-9_.]{2,}/,
     message: "Social handles / @mentions aren't allowed.",
   },
   {
-    // Spelled-out link: "example dot com", "mysite (dot) io"
+    // Platform name + connector + handle: "insta id - cool_cat",
+    // "ig: moonlight", "snap id rainyday", "telegram - nightowl",
+    // "whatsapp me 98..." (the number itself is caught by phone rules;
+    // this catches the handle form and the invitation itself).
     pattern:
-      /\b[a-z0-9-]+\s*\(?\s*dot\s*\)?\s*(com|net|org|io|me|co|in|app|dev|xyz)\b/i,
+      /\b(insta(gram)?|ig|snap(chat)?|telegram|whats\s?app)\s*(id\s*[-:–—]?|[-:–—])\s*@?[a-z0-9_.]{2,}\b/i,
+    message: "Social handles aren't allowed — keep everything inside the app.",
+  },
+  {
+    pattern: /\bwhats\s?app\s+me\b/i,
+    message: "Social handles aren't allowed — keep everything inside the app.",
+  },
+  {
+    // Spelled-out link: "example dot com", "mysite (dot) io"
+    pattern: new RegExp(
+      `\\b[a-z0-9-]+\\s*\\(?\\s*dot\\s*\\)?\\s*(${TLD_SET})\\b`,
+      "i",
+    ),
     message: LINK_MESSAGE,
   },
   {
     // Spelled-out email: "john at gmail dot com" / "john at gmail.com"
-    pattern:
-      /\b[a-z0-9._%+-]+\s+(at|@)\s*[a-z0-9-]+\s*(dot|\.)\s*(com|net|org|io|me|co|in)\b/i,
+    pattern: new RegExp(
+      `\\b[a-z0-9._%+-]+\\s+(at|@)\\s*[a-z0-9-]+\\s*(dot|\\.)\\s*(${TLD_SET})\\b`,
+      "i",
+    ),
     message: "Email addresses aren't allowed — keep everything inside the app.",
   },
   {
@@ -84,8 +121,9 @@ const RULES: { pattern: RegExp; message: string }[] = [
     message: PHONE_MESSAGE,
   },
   {
-    // 7+ digit runs (with optional +, spaces, dashes, parens) ≈ a phone number
-    pattern: /(\+?\d[\s().-]?){7,}\d/,
+    // 7+ digit runs (with optional +, spaces, dashes, parens, commas)
+    // ≈ a phone number
+    pattern: /(\+?\d[\s().,-]?){7,}\d/,
     message: "Phone numbers aren't allowed — keep everything inside the app.",
   },
   {

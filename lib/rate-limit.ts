@@ -35,5 +35,18 @@ export async function rateLimit(
     RETURNING count
   `);
   const row = result.rows[0] as { count: number } | undefined;
+
+  // Opportunistic cleanup (re-audit 1.5): on ~1% of calls, drop rows
+  // whose window expired long ago. Every window in the codebase is at
+  // most a day, so a week-old window_start can never matter again —
+  // this keeps attacker-influenced key growth (per-IP, per-user keys)
+  // from accumulating forever without a cron job. Fire-and-forget: a
+  // failed sweep must never fail the request being limited.
+  if (Math.random() < 0.01) {
+    db.execute(
+      sql`DELETE FROM rate_limits WHERE window_start < now() - interval '7 days'`,
+    ).catch(() => {});
+  }
+
   return (row?.count ?? 1) <= limit;
 }

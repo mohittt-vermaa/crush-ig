@@ -55,16 +55,19 @@ function tokenExpired(confession: ConfessionRow): boolean {
 
 export async function GET(_request: Request, { token }: { token: string }) {
   try {
-    const hash = hashToken(token);
-    if (!(await rateLimit(`c-reply-get:${hash}`, 120, 60 * 60 * 1000))) {
-      return jsonError(429, "Too many requests — try again in a bit.");
-    }
+    // Existence BEFORE the per-token limiter (re-audit 1.5): a made-up
+    // token must 404 without minting a rate_limits row — otherwise
+    // anyone can grow the table without limit using random tokens.
     const confession = await confessionByToken(token);
     if (!confession) {
       return jsonError(404, "This reply link doesn't exist.");
     }
     if (tokenExpired(confession)) {
       return jsonError(410, "This reply link has expired.");
+    }
+    const hash = hashToken(token);
+    if (!(await rateLimit(`c-reply-get:${hash}`, 120, 60 * 60 * 1000))) {
+      return jsonError(429, "Too many requests — try again in a bit.");
     }
     const db = getDb();
     const [recipient] = await db
@@ -103,16 +106,17 @@ const replySchema = z.object({
 
 export async function POST(request: Request, { token }: { token: string }) {
   try {
-    const hash = hashToken(token);
-    if (!(await rateLimit(`c-reply:${hash}`, 20, 60 * 60 * 1000))) {
-      return jsonError(429, "Too many replies — try again in a bit.");
-    }
+    // Existence before the per-token limiter — see GET (re-audit 1.5).
     const confession = await confessionByToken(token);
     if (!confession) {
       return jsonError(404, "This reply link doesn't exist.");
     }
     if (tokenExpired(confession)) {
       return jsonError(410, "This reply link has expired.");
+    }
+    const hash = hashToken(token);
+    if (!(await rateLimit(`c-reply:${hash}`, 20, 60 * 60 * 1000))) {
+      return jsonError(429, "Too many replies — try again in a bit.");
     }
     const input = replySchema.parse(await request.json());
     assertSafeContent(input.body, "Your reply");

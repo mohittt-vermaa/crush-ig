@@ -71,6 +71,13 @@
       "when": 1796053595637,
       "tag": "0009_fearless_wraith",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796059459775,
+      "tag": "0010_mean_havok",
+      "breakpoints": true
     }
   ]
 }

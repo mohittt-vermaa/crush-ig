@@ -66,7 +66,10 @@ export async function GET(request: Request) {
           blocked.length ? notInArray(notes.userId, blocked) : undefined,
         ),
       )
-      .orderBy(desc(notes.createdAt));
+      .orderBy(desc(notes.createdAt))
+      // Hard cap (re-audit 3.2): one note per followed user, so 100
+      // covers any realistic follow graph without an unbounded read.
+      .limit(100);
 
     const views: NoteView[] = rows.map((r) => ({
       id: r.note.id,

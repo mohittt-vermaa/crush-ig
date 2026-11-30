@@ -78,6 +78,23 @@ export async function isBlockedEitherWay(
   return rows.length > 0;
 }
 
+/**
+ * Best-effort client IP for rate limiting (re-audit 1.6). On Vercel,
+ * `x-real-ip` is set by the platform edge and cannot be spoofed by the
+ * client, so it wins; the first `x-forwarded-for` entry is only a
+ * fallback for non-Vercel runtimes (local dev), where the header chain
+ * starts with the original client.
+ */
+export function clientIp(request: Request): string {
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  const forwarded = request.headers
+    .get("x-forwarded-for")
+    ?.split(",")[0]
+    ?.trim();
+  return forwarded || "unknown";
+}
+
 /** Map thrown errors from route handlers to JSON responses. */
 export function handleRouteError(err: unknown): Response {
   if (err instanceof SafetyError) return jsonError(400, err.message);

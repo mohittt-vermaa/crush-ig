@@ -1,5 +1,5 @@
 import { del } from "@vercel/blob";
-import { and, desc, eq, gt, notInArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, notInArray, or } from "drizzle-orm";
 import { z } from "zod";
 import {
   blockedPeerIds,
@@ -20,11 +20,11 @@ import {
 import { mediaFields, mediaPairingError } from "../../lib/media-fields";
 import { rateLimit } from "../../lib/rate-limit";
 import { assertSafeContent } from "../../lib/safety";
+import { attachUpload } from "../../lib/uploads";
 import {
   closeFriendAuthorIds,
   pollViewsForStories,
   storyToView,
-  storyVisibleTo,
 } from "../../lib/story-view";
 import { storyGradientKeys } from "../../lib/theme";
 
@@ -67,7 +67,27 @@ export async function GET(request: Request) {
     const blocked = await blockedPeerIds(user.id);
     const cfAuthors = new Set(await closeFriendAuthorIds(db, user.id));
 
-    const conditions = [gt(stories.expiresAt, new Date())];
+    // Audience eligibility lives in SQL (re-audit 3.1): 'everyone'
+    // stories, my own stories, and close-friends stories by authors
+    // who put ME on their close-friends list. Filtering after the
+    // LIMIT (the old JS pass) let private stories crowd out stories
+    // the viewer was entitled to see.
+    const audienceCondition =
+      cfAuthors.size > 0
+        ? or(
+            eq(stories.audience, "everyone"),
+            eq(stories.authorId, user.id),
+            and(
+              eq(stories.audience, "close_friends"),
+              inArray(stories.authorId, [...cfAuthors]),
+            ),
+          )
+        : or(
+            eq(stories.audience, "everyone"),
+            eq(stories.authorId, user.id),
+          );
+
+    const conditions = [gt(stories.expiresAt, new Date()), audienceCondition];
     if (blocked.length) {
       conditions.push(notInArray(stories.authorId, blocked));
     }
@@ -84,9 +104,7 @@ export async function GET(request: Request) {
       .orderBy(desc(stories.createdAt))
       .limit(200);
 
-    const visible = rows.filter((r) =>
-      storyVisibleTo(r.story, user.id, cfAuthors),
-    );
+    const visible = rows;
     const pollViews = await pollViewsForStories(
       db,
       user.id,
@@ -170,6 +188,11 @@ export async function POST(request: Request) {
     }
 
     const db = getDb();
+    // Upload ownership (re-audit 1.8): a tracked upload that belongs
+    // to someone else can't be attached to my story.
+    if (body.mediaUrl && !(await attachUpload(db, user.id, body.mediaUrl))) {
+      return jsonError(400, "That file wasn't uploaded by you.");
+    }
     if (body.audience === "close_friends") {
       const [cf] = await db
         .select({ id: closeFriends.id })

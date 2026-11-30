@@ -1,6 +1,5 @@
 import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
-import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import * as schema from "./db/schema";
+import type { DbLike } from "./db";
 import {
   conversationMembers,
   conversations,
@@ -8,7 +7,7 @@ import {
   profiles,
 } from "./db/schema";
 
-type Db = NodePgDatabase<typeof schema>;
+type Db = DbLike;
 type ConversationRow = typeof conversations.$inferSelect;
 type MemberRow = typeof conversationMembers.$inferSelect;
 

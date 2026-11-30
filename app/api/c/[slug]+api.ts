@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import {
+  clientIp,
   handleRouteError,
   isBlockedEitherWay,
   jsonError,
@@ -75,21 +76,22 @@ export async function POST(request: Request, { slug }: { slug: string }) {
       return Response.json({ ok: true });
     }
 
-    const ip =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      "unknown";
+    const ip = clientIp(request);
     if (!await rateLimit(`c-ip:${ip}`, 10, 60 * 60 * 1000)) {
       return jsonError(429, "Too many messages — try again in a bit.");
     }
-    if (!await rateLimit(`c-slug:${slug}`, 30, 60 * 60 * 1000)) {
-      return jsonError(429, "This inbox is getting a lot of messages — try again later.");
-    }
 
+    // Existence BEFORE the per-slug limiter (re-audit 1.5): a made-up
+    // slug must 404 without minting a rate_limits row — otherwise
+    // anyone can grow the table without limit using random slugs.
     const profile = await profileBySlug(slug);
     // Same 404 as GET (and as an unknown slug): a turned-off link is
     // indistinguishable from a nonexistent one.
     if (!profile || !profile.linkEnabled) {
       return jsonError(404, "This confession link doesn't exist.");
+    }
+    if (!await rateLimit(`c-slug:${slug}`, 30, 60 * 60 * 1000)) {
+      return jsonError(429, "This inbox is getting a lot of messages — try again later.");
     }
 
     assertSafeContent(input.body, "Your confession");

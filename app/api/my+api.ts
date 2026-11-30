@@ -21,6 +21,7 @@ import { toFeedItems } from "../../lib/post-view";
 import { ensureLinkSlug, withDefaultPrefs } from "../../lib/profile";
 import { isBlobMediaUrl } from "../../lib/media-fields";
 import { rateLimit } from "../../lib/rate-limit";
+import { attachUpload, uploadUrlsForUser } from "../../lib/uploads";
 import { assertSafeContent } from "../../lib/safety";
 import { validateLinkSlug } from "../../lib/username";
 import {
@@ -282,6 +283,14 @@ export async function PATCH(request: Request) {
           "Profile picture must be a photo uploaded to Crush IG.",
         );
       }
+      // Upload ownership (re-audit 1.8): a tracked upload that belongs
+      // to someone else can't become my profile picture.
+      if (
+        body.avatarUrl !== null &&
+        !(await attachUpload(getDb(), user.id, body.avatarUrl))
+      ) {
+        return jsonError(400, "That file wasn't uploaded by you.");
+      }
       patch.avatarUrl = body.avatarUrl;
     }
     if (body.linkEnabled !== undefined) patch.linkEnabled = body.linkEnabled;
@@ -362,6 +371,12 @@ export async function DELETE(request: Request) {
       .from(stories)
       .where(eq(stories.authorId, user.id));
     for (const s of myStories) if (s.mediaUrl) blobUrls.add(s.mediaUrl);
+    // Upload records (re-audit 1.9): every blob this account ever
+    // uploaded — including ones never attached to a post/story, whose
+    // random pathnames the DB-row sweep above can't know about.
+    for (const url of await uploadUrlsForUser(db, user.id)) {
+      blobUrls.add(url);
+    }
 
     await db.delete(userTable).where(eq(userTable.id, user.id));
 

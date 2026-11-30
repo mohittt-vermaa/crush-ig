@@ -35,6 +35,7 @@ function ThemedStack() {
         <Stack.Screen name="auth/sign-up" />
         <Stack.Screen name="post/new" options={{ headerShown: true, title: "New confession" }} />
         <Stack.Screen name="post/[id]" options={{ headerShown: true, title: "Confession" }} />
+        <Stack.Screen name="connections/[alias]" options={{ headerShown: true, title: "Connections" }} />
         <Stack.Screen name="chat/[id]" options={{ headerShown: true, title: "Chat" }} />
         <Stack.Screen name="chat/dm/[id]" options={{ headerShown: true, title: "Messages" }} />
         <Stack.Screen name="chats/requests" options={{ headerShown: true, title: "Message requests" }} />

@@ -192,16 +192,25 @@ export default function Explore() {
                 <Text style={styles.aliasHeading}>Aliases</Text>
                 {aliases.map((a) => (
                   <View key={a.alias} style={styles.aliasRow}>
-                    <AliasAvatar alias={a.alias} imageUrl={a.avatarUrl} size={42} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.aliasName}>{a.alias}</Text>
-                      <Text style={styles.aliasMeta} numberOfLines={1}>
-                        {a.followerCount} follower
-                        {a.followerCount === 1 ? "" : "s"} · {a.postCount}{" "}
-                        post{a.postCount === 1 ? "" : "s"}
-                        {a.bio ? ` · ${a.bio}` : ""}
-                      </Text>
-                    </View>
+                    <Pressable
+                      style={styles.aliasMain}
+                      onPress={() =>
+                        router.push(
+                          `/connections/${encodeURIComponent(a.alias)}?tab=followers`,
+                        )
+                      }
+                    >
+                      <AliasAvatar alias={a.alias} imageUrl={a.avatarUrl} size={42} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.aliasName}>{a.alias}</Text>
+                        <Text style={styles.aliasMeta} numberOfLines={1}>
+                          {a.followerCount} follower
+                          {a.followerCount === 1 ? "" : "s"} · {a.postCount}{" "}
+                          post{a.postCount === 1 ? "" : "s"}
+                          {a.bio ? ` · ${a.bio}` : ""}
+                        </Text>
+                      </View>
+                    </Pressable>
                     <Pressable
                       onPress={() => follow.mutate(a.alias)}
                       disabled={follow.isPending}
@@ -320,6 +329,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
     paddingVertical: 8,
+  },
+  aliasMain: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
   },
   aliasName: { color: theme.text, fontWeight: "700", fontSize: 14 },
   aliasMeta: { color: theme.muted, fontSize: 12 },
