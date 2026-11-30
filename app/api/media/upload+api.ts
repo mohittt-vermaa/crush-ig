@@ -14,18 +14,21 @@ import { rateLimit } from "../../../lib/rate-limit";
  * route only (a) issues a short-lived, tightly-scoped upload token to
  * signed-in users and (b) receives Blob's upload-completed callback.
  *
- * Token scope: pathnames must live under `media/<the user's id>/`,
- * images ≤10MB are enforced client-side; the token itself caps every
- * upload at 100MB and restricts content types to the media we render.
+ * Token scope is enforced HERE, server-side, per file kind (derived from
+ * the pathname extension the client picked): images get image content
+ * types only and a 10 MB cap; videos get video content types only and a
+ * 100 MB cap. Pathnames are `media/<random>.<ext>` — deliberately NOT
+ * namespaced by user id, so a public media URL never leaks the
+ * uploader's internal id (ownership lives in the token payload and in
+ * the DB rows that reference the URL).
  */
-const ALLOWED_CONTENT_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "video/mp4",
-  "video/webm",
-];
-const MAX_SIZE_IN_BYTES = 100 * 1024 * 1024; // videos; images capped client-side at 10MB
+const IMAGE_CONTENT_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const VIDEO_CONTENT_TYPES = ["video/mp4", "video/webm"];
+const IMAGE_EXTS = ["jpg", "jpeg", "png", "webp"];
+const VIDEO_EXTS = ["mp4", "webm"];
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+const PATHNAME_PATTERN = /^media\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export async function POST(request: Request) {
   try {
@@ -61,16 +64,24 @@ export async function POST(request: Request) {
           if ("error" in auth) throw new Error("Sign in required.");
           const { user } = auth;
 
-          if (!pathname.startsWith(`media/${user.id}/`)) {
+          if (!PATHNAME_PATTERN.test(pathname)) {
             throw new Error("Invalid upload path.");
           }
-          if (!rateLimit(`media-upload:${user.id}`, 20, 60 * 60 * 1000)) {
+          const ext = pathname.split(".").pop()?.toLowerCase() ?? "";
+          const isImage = IMAGE_EXTS.includes(ext);
+          const isVideo = VIDEO_EXTS.includes(ext);
+          if (!isImage && !isVideo) {
+            throw new Error("Unsupported file type.");
+          }
+          if (!(await rateLimit(`media-upload:${user.id}`, 20, 60 * 60 * 1000))) {
             throw new Error("Too many uploads — try again in a bit.");
           }
 
           return {
-            allowedContentTypes: ALLOWED_CONTENT_TYPES,
-            maximumSizeInBytes: MAX_SIZE_IN_BYTES,
+            allowedContentTypes: isImage
+              ? IMAGE_CONTENT_TYPES
+              : VIDEO_CONTENT_TYPES,
+            maximumSizeInBytes: isImage ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES,
             tokenPayload: JSON.stringify({ userId: user.id }),
           };
         },

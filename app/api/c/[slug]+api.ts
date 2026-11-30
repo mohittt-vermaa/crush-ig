@@ -78,17 +78,18 @@ export async function POST(request: Request, { slug }: { slug: string }) {
     const ip =
       request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
       "unknown";
-    if (!rateLimit(`c-ip:${ip}`, 10, 60 * 60 * 1000)) {
+    if (!await rateLimit(`c-ip:${ip}`, 10, 60 * 60 * 1000)) {
       return jsonError(429, "Too many messages — try again in a bit.");
     }
-    if (!rateLimit(`c-slug:${slug}`, 30, 60 * 60 * 1000)) {
+    if (!await rateLimit(`c-slug:${slug}`, 30, 60 * 60 * 1000)) {
       return jsonError(429, "This inbox is getting a lot of messages — try again later.");
     }
 
     const profile = await profileBySlug(slug);
-    if (!profile) return jsonError(404, "This confession link doesn't exist.");
-    if (!profile.linkEnabled) {
-      return jsonError(403, "This confession link is turned off right now.");
+    // Same 404 as GET (and as an unknown slug): a turned-off link is
+    // indistinguishable from a nonexistent one.
+    if (!profile || !profile.linkEnabled) {
+      return jsonError(404, "This confession link doesn't exist.");
     }
 
     assertSafeContent(input.body, "Your confession");
@@ -119,6 +120,9 @@ export async function POST(request: Request, { slug }: { slug: string }) {
     await db.insert(inboxConfessions).values({
       recipientId: profile.userId,
       replyTokenHash,
+      // The reply link is a bearer credential — it dies 30 days after
+      // the confession is sent (enforced in /api/c/reply/<token>).
+      replyTokenExpiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
       body: input.body,
     });
     return Response.json({ ok: true, replyToken });

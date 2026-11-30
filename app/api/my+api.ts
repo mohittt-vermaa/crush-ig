@@ -1,5 +1,7 @@
+import { del, list } from "@vercel/blob";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
+import { isAdminEmail } from "../../lib/admin";
 import {
   blockedPeerIds,
   handleRouteError,
@@ -13,6 +15,7 @@ import {
   messages,
   posts,
   profiles,
+  stories,
 } from "../../lib/db/schema";
 import { toFeedItems } from "../../lib/post-view";
 import { ensureLinkSlug, withDefaultPrefs } from "../../lib/profile";
@@ -33,7 +36,9 @@ import {
  */
 export async function GET(request: Request) {
   try {
-    const auth = await requireUser(request);
+    // allowBanned: this route is the ONE place a suspended user can
+    // still reach — it shows them their account state (incl. `banned`).
+    const auth = await requireUser(request, { allowBanned: true });
     if ("error" in auth) return auth.error;
     const { user, profile } = auth;
     const db = getDb();
@@ -180,6 +185,9 @@ export async function GET(request: Request) {
 
     const linkSlug = await ensureLinkSlug(profile);
     return Response.json({
+      // Derived server-side from the session email vs ADMIN_EMAILS —
+      // the email itself is never part of this (or any) response.
+      isAdmin: isAdminEmail(user.email),
       profile: {
         alias: profile.alias,
         bio: profile.bio ?? null,
@@ -187,6 +195,7 @@ export async function GET(request: Request) {
         linkSlug,
         linkEnabled: profile.linkEnabled,
         notificationPrefs: withDefaultPrefs(profile.notificationPrefs),
+        banned: profile.banned,
       },
       stats: {
         posts: myPostRows.length,
@@ -233,7 +242,7 @@ export async function PATCH(request: Request) {
     if ("error" in auth) return auth.error;
     const { user, profile } = auth;
 
-    if (!rateLimit(`profile:${user.id}`, 30, 60 * 60 * 1000)) {
+    if (!await rateLimit(`profile:${user.id}`, 30, 60 * 60 * 1000)) {
       return jsonError(429, "Too many edits — try again in a bit.");
     }
 
@@ -324,15 +333,61 @@ export async function PATCH(request: Request) {
  * cascades to the profile, posts, claims, chats, inbox and sessions
  * (see schema FKs), so this is the whole account, gone. The client
  * confirms with a typed DELETE before calling this.
+ *
+ * The cascade does NOT reach Vercel Blob, so the user's uploaded media
+ * (post/story photos and videos, profile picture) is collected from the
+ * DB rows first and deleted from Blob afterwards — including a sweep of
+ * the legacy `media/<userId>/` prefix, which catches uploads whose post
+ * or story was already deleted. Blob failures are logged and never
+ * block the account deletion itself.
  */
 export async function DELETE(request: Request) {
   try {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
-    const { user } = auth;
+    const { user, profile } = auth;
 
     const db = getDb();
+
+    // Collect every blob URL this account owns before the rows cascade.
+    const blobUrls = new Set<string>();
+    if (profile.avatarUrl) blobUrls.add(profile.avatarUrl);
+    const myPosts = await db
+      .select({ mediaUrl: posts.mediaUrl })
+      .from(posts)
+      .where(eq(posts.authorId, user.id));
+    for (const p of myPosts) if (p.mediaUrl) blobUrls.add(p.mediaUrl);
+    const myStories = await db
+      .select({ mediaUrl: stories.mediaUrl })
+      .from(stories)
+      .where(eq(stories.authorId, user.id));
+    for (const s of myStories) if (s.mediaUrl) blobUrls.add(s.mediaUrl);
+
     await db.delete(userTable).where(eq(userTable.id, user.id));
+
+    if (process.env.BLOB_READ_WRITE_TOKEN) {
+      try {
+        // Legacy uploads live under media/<userId>/ — sweep that prefix
+        // too (newer uploads use random pathnames and are covered by
+        // the DB-collected URLs above).
+        let cursor: string | undefined;
+        do {
+          const page = await list({
+            prefix: `media/${user.id}/`,
+            cursor,
+            limit: 1000,
+          });
+          for (const blob of page.blobs) blobUrls.add(blob.url);
+          cursor = page.hasMore ? page.cursor : undefined;
+        } while (cursor);
+        if (blobUrls.size > 0) await del([...blobUrls]);
+      } catch (err) {
+        console.error(
+          `Blob cleanup failed for deleted account ${user.id}:`,
+          err,
+        );
+      }
+    }
 
     return Response.json({ ok: true });
   } catch (err) {

@@ -2,6 +2,7 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   handleRouteError,
+  isUuid,
   isBlockedEitherWay,
   jsonError,
   requireUser,
@@ -25,8 +26,9 @@ export async function POST(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid confession id.");
 
-    if (!rateLimit(`claim:${user.id}`, 10, 24 * 60 * 60 * 1000)) {
+    if (!await rateLimit(`claim:${user.id}`, 10, 24 * 60 * 60 * 1000)) {
       return jsonError(429, "Too many claims today — try again tomorrow.");
     }
 
@@ -72,6 +74,7 @@ export async function GET(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid confession id.");
     const db = getDb();
 
     const [post] = await db

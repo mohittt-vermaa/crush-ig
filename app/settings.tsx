@@ -343,6 +343,16 @@ export default function Settings() {
         <Text style={sectionTitle}>Privacy</Text>
         <Pressable
           style={rowStyle}
+          onPress={() => router.push("/settings/close-friends")}
+        >
+          <Text style={[rowLabel, styles.flex]}>Close friends</Text>
+          <Text style={rowValue}>
+            Only they see your close-friends stories
+          </Text>
+          <Text style={linkText}>Manage</Text>
+        </Pressable>
+        <Pressable
+          style={rowStyle}
           onPress={() => setShowBlocked((s) => !s)}
         >
           <Text style={[rowLabel, styles.flex]}>Blocked accounts</Text>
@@ -462,6 +472,21 @@ export default function Settings() {
             </GradientView>
           </View>
         </View>
+
+        {/* ---------------- Moderation (admins only) ---------------- */}
+        {myQuery.data?.isAdmin && (
+          <>
+            <Text style={sectionTitle}>Moderation</Text>
+            <Pressable
+              style={rowStyle}
+              onPress={() => router.push("/admin")}
+            >
+              <Text style={[rowLabel, styles.flex]}>Reports</Text>
+              <Text style={rowValue}>Review reported content</Text>
+              <Text style={linkText}>Open</Text>
+            </Pressable>
+          </>
+        )}
 
         {/* ---------------- About & support ---------------- */}
         <Text style={sectionTitle}>About & support</Text>

@@ -125,15 +125,19 @@ export function GradientRing({
   size,
   children,
   ringWidth = 3,
+  colors,
 }: {
   size: number;
   children: React.ReactNode;
   ringWidth?: number;
+  /** Ring gradient; defaults to the theme gradient. Close-friends
+   * story rings pass the green pair. */
+  colors?: readonly [string, string] | [string, string];
 }) {
   const outer = size + ringWidth * 2 + 5;
   return (
     <GradientView
-      colors={theme.gradient}
+      colors={colors ?? theme.gradient}
       style={{
         width: outer,
         height: outer,
@@ -1325,6 +1329,15 @@ export function PostCard({
 
   const hasMedia = !!post.mediaUrl && !!post.mediaType;
 
+  // Daily-prompt label: shown when the author attached today's prompt.
+  const promptChip = post.promptText ? (
+    <View style={styles.promptChip}>
+      <Text style={styles.promptChipText} numberOfLines={2}>
+        ✨ Today&apos;s prompt · {post.promptText}
+      </Text>
+    </View>
+  ) : null;
+
   return (
     <View style={styles.card}>
       {/* Header: avatar + alias + time */}
@@ -1362,6 +1375,7 @@ export function PostCard({
       {/* Text-only body (double-tap to heart) */}
       {!hasMedia && (
         <Pressable onPress={onBodyPress} style={styles.cardBody}>
+          {promptChip}
           <Text style={styles.targetLabel}>{post.targetLabel}</Text>
           <Text style={styles.contextText}>{post.context}</Text>
           {burstOverlay}
@@ -1417,6 +1431,7 @@ export function PostCard({
       {/* Caption for media posts (text sits below the actions, IG-style) */}
       {hasMedia && (
         <Pressable onPress={onBodyPress} style={styles.cardBody}>
+          {promptChip}
           <Text style={styles.targetLabel}>{post.targetLabel}</Text>
           <Text style={styles.contextText}>{post.context}</Text>
         </Pressable>
@@ -1604,6 +1619,15 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     textTransform: "capitalize",
   },
+  promptChip: {
+    alignSelf: "flex-start",
+    backgroundColor: theme.chip,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 8,
+  },
+  promptChipText: { color: theme.primaryDark, fontSize: 12, fontWeight: "600" },
   mineNote: { color: theme.muted, fontSize: 12 },
   toastModalRoot: { flex: 1 },
   toastWrap: {

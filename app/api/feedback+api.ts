@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     if ("error" in auth) return auth.error;
     const { user } = auth;
 
-    if (!rateLimit(`feedback:${user.id}`, 10, 60 * 60 * 1000)) {
+    if (!await rateLimit(`feedback:${user.id}`, 10, 60 * 60 * 1000)) {
       return jsonError(429, "Thanks — that's a lot of feedback for now. Try again later.");
     }
 

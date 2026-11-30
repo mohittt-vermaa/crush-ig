@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import {
   handleRouteError,
+  isUuid,
   isBlockedEitherWay,
   jsonError,
   requireUser,
@@ -15,8 +16,9 @@ export async function POST(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid confession id.");
 
-    if (!rateLimit(`heart:${user.id}`, 120, 60 * 1000)) {
+    if (!await rateLimit(`heart:${user.id}`, 120, 60 * 1000)) {
       return jsonError(429, "Too many taps — slow down a moment.");
     }
 

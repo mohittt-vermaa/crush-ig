@@ -18,6 +18,7 @@ import {
   uploadMedia,
   type PickedMedia,
 } from "../../lib/media";
+import { todaysPrompt } from "../../lib/prompts";
 import { safetyProblem } from "../../lib/safety";
 import {
   storyGradientKeys,
@@ -69,6 +70,8 @@ export default function NewPost() {
   const [error, setError] = useState<string | null>(null);
   const [labelError, setLabelError] = useState<string | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
+  const [promptAttached, setPromptAttached] = useState(false);
+  const prompt = todaysPrompt();
 
   const create = useMutation({
     mutationFn: async () => {
@@ -93,6 +96,7 @@ export default function NewPost() {
           context,
           category,
           kind: mode,
+          ...(promptAttached ? { promptText: prompt } : {}),
           ...(mode === "reel" && !media ? { motion, gradientKey } : {}),
           ...(mediaPayload ?? {}),
         }),
@@ -199,6 +203,30 @@ export default function NewPost() {
           ? " Reels are full-screen cards people swipe through in the Reels viewer."
           : ""}
       </Text>
+
+      {/* Today's prompt — tap to answer it; the prompt is then shown
+          as a label on the post. */}
+      <Pressable
+        style={[styles.promptChip, promptAttached && styles.promptChipOn]}
+        onPress={() => setPromptAttached((v) => !v)}
+      >
+        <Text
+          style={[
+            styles.promptChipLabel,
+            promptAttached && styles.promptChipTextOn,
+          ]}
+        >
+          ✨ Today&apos;s prompt {promptAttached ? "· attached ✓" : "· tap to answer"}
+        </Text>
+        <Text
+          style={[
+            styles.promptChipText,
+            promptAttached && styles.promptChipTextOn,
+          ]}
+        >
+          {prompt}
+        </Text>
+      </Pressable>
       <Text style={styles.label}>Who is it about? (vague label)</Text>
       <TextInput
         style={styles.input}
@@ -389,6 +417,25 @@ const styles = StyleSheet.create({
   segmentText: { color: theme.muted, fontWeight: "700", fontSize: 13 },
   segmentTextActive: { color: theme.text },
   hint: { color: theme.muted, lineHeight: 20, fontSize: 13 },
+  promptChip: {
+    backgroundColor: theme.surface,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 3,
+  },
+  promptChipOn: { borderColor: theme.primary, backgroundColor: theme.chip },
+  promptChipLabel: {
+    color: theme.primaryDark,
+    fontSize: 12,
+    fontWeight: "800",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+  },
+  promptChipText: { color: theme.text, fontSize: 14.5, fontWeight: "600", lineHeight: 20 },
+  promptChipTextOn: { color: theme.text },
   label: { fontWeight: "700", color: theme.text },
   input: {
     backgroundColor: theme.surface,

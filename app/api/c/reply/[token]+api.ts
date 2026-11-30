@@ -18,7 +18,14 @@ import { assertSafeContent } from "../../../../lib/safety";
  * Anonymous sender's thread access: /api/c/reply/<token>.
  * The token is the ONLY credential — we store just its sha256 hash on the
  * confession row, so a database leak never reveals a usable token.
+ *
+ * The token expires 30 days after the confession was sent; expired links
+ * get a 410. Thread responses are never cached (Cache-Control: no-store)
+ * and both verbs are rate-limited per token.
  */
+
+const REPLY_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const NO_STORE = { "Cache-Control": "no-store" } as const;
 
 function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -34,11 +41,30 @@ async function confessionByToken(token: string) {
   return confession ?? null;
 }
 
+type ConfessionRow = NonNullable<
+  Awaited<ReturnType<typeof confessionByToken>>
+>;
+
+/** Rows created before the expiry column existed fall back to createdAt + TTL. */
+function tokenExpired(confession: ConfessionRow): boolean {
+  const expiresAt =
+    confession.replyTokenExpiresAt ??
+    new Date(confession.createdAt.getTime() + REPLY_TOKEN_TTL_MS);
+  return Date.now() >= expiresAt.getTime();
+}
+
 export async function GET(_request: Request, { token }: { token: string }) {
   try {
+    const hash = hashToken(token);
+    if (!(await rateLimit(`c-reply-get:${hash}`, 120, 60 * 60 * 1000))) {
+      return jsonError(429, "Too many requests — try again in a bit.");
+    }
     const confession = await confessionByToken(token);
     if (!confession) {
       return jsonError(404, "This reply link doesn't exist.");
+    }
+    if (tokenExpired(confession)) {
+      return jsonError(410, "This reply link has expired.");
     }
     const db = getDb();
     const [recipient] = await db
@@ -52,17 +78,20 @@ export async function GET(_request: Request, { token }: { token: string }) {
       .where(eq(inboxReplies.confessionId, confession.id))
       .orderBy(asc(inboxReplies.createdAt));
 
-    return Response.json({
-      alias: recipient?.alias ?? "Unknown alias",
-      body: confession.body,
-      reaction: confession.reaction ?? null,
-      createdAt: confession.createdAt.toISOString(),
-      replies: replies.map((r) => ({
-        authorRole: r.authorRole,
-        body: r.body,
-        createdAt: r.createdAt.toISOString(),
-      })),
-    });
+    return Response.json(
+      {
+        alias: recipient?.alias ?? "Unknown alias",
+        body: confession.body,
+        reaction: confession.reaction ?? null,
+        createdAt: confession.createdAt.toISOString(),
+        replies: replies.map((r) => ({
+          authorRole: r.authorRole,
+          body: r.body,
+          createdAt: r.createdAt.toISOString(),
+        })),
+      },
+      { headers: NO_STORE },
+    );
   } catch (err) {
     return handleRouteError(err);
   }
@@ -75,12 +104,15 @@ const replySchema = z.object({
 export async function POST(request: Request, { token }: { token: string }) {
   try {
     const hash = hashToken(token);
-    if (!rateLimit(`c-reply:${hash}`, 20, 60 * 60 * 1000)) {
+    if (!(await rateLimit(`c-reply:${hash}`, 20, 60 * 60 * 1000))) {
       return jsonError(429, "Too many replies — try again in a bit.");
     }
     const confession = await confessionByToken(token);
     if (!confession) {
       return jsonError(404, "This reply link doesn't exist.");
+    }
+    if (tokenExpired(confession)) {
+      return jsonError(410, "This reply link has expired.");
     }
     const input = replySchema.parse(await request.json());
     assertSafeContent(input.body, "Your reply");
@@ -95,14 +127,17 @@ export async function POST(request: Request, { token }: { token: string }) {
       })
       .returning();
 
-    return Response.json({
-      ok: true,
-      reply: {
-        authorRole: reply.authorRole,
-        body: reply.body,
-        createdAt: reply.createdAt.toISOString(),
+    return Response.json(
+      {
+        ok: true,
+        reply: {
+          authorRole: reply.authorRole,
+          body: reply.body,
+          createdAt: reply.createdAt.toISOString(),
+        },
       },
-    });
+      { headers: NO_STORE },
+    );
   } catch (err) {
     return handleRouteError(err);
   }

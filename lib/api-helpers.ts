@@ -10,11 +10,39 @@ export function jsonError(status: number, message: string): Response {
   return Response.json({ error: message }, { status });
 }
 
-/** Session-scope an API request: 401 unless signed in. Returns user+profile. */
-export async function requireUser(request: Request) {
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Whether a route-param id is a well-formed UUID. Dynamic [id] routes
+ * check this before querying: a malformed id used to reach Postgres and
+ * come back as a 500 (invalid uuid syntax) instead of a clean 400.
+ */
+export function isUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
+/**
+ * Session-scope an API request: 401 unless signed in. Returns user+profile.
+ *
+ * Ban enforcement (Phase 5B) lives here because every authenticated API
+ * route passes through this helper: a banned (suspended) profile gets a
+ * 403 from everything. The single exception is GET /api/my, which passes
+ * { allowBanned: true } so a suspended user can still see their account
+ * state (and sign out — sign-out goes through Better Auth, not here).
+ */
+export async function requireUser(
+  request: Request,
+  opts?: { allowBanned?: boolean },
+) {
   const user = await getSessionUser(request);
   if (!user) return { error: jsonError(401, "Sign in required.") } as const;
   const profile = await ensureProfile(user.id);
+  if (profile.banned && !opts?.allowBanned) {
+    return {
+      error: jsonError(403, "This account has been suspended."),
+    } as const;
+  }
   return { user, profile } as const;
 }
 

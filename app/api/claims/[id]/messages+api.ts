@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   handleRouteError,
+  isUuid,
   isBlockedEitherWay,
   jsonError,
   requireUser,
@@ -51,6 +52,7 @@ export async function GET(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid claim id.");
 
     const loaded = await loadAcceptedClaimForParticipant(id, user.id);
     if ("error" in loaded) return loaded.error;
@@ -88,8 +90,9 @@ export async function POST(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid claim id.");
 
-    if (!rateLimit(`msg:${user.id}`, 30, 60 * 1000)) {
+    if (!await rateLimit(`msg:${user.id}`, 30, 60 * 1000)) {
       return jsonError(429, "You're sending messages too fast.");
     }
 

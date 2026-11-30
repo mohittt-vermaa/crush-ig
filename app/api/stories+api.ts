@@ -1,17 +1,37 @@
+import { del } from "@vercel/blob";
 import { and, desc, eq, gt, notInArray } from "drizzle-orm";
 import { z } from "zod";
 import {
   blockedPeerIds,
   handleRouteError,
+  isUuid,
   jsonError,
   requireUser,
 } from "../../lib/api-helpers";
 import { getDb } from "../../lib/db";
-import { profiles, stories } from "../../lib/db/schema";
+import {
+  closeFriends,
+  pollOptions,
+  profiles,
+  STORY_AUDIENCES,
+  stories,
+  storyPolls,
+} from "../../lib/db/schema";
 import { mediaFields, mediaPairingError } from "../../lib/media-fields";
 import { rateLimit } from "../../lib/rate-limit";
 import { assertSafeContent } from "../../lib/safety";
+import {
+  closeFriendAuthorIds,
+  pollViewsForStories,
+  storyToView,
+  storyVisibleTo,
+} from "../../lib/story-view";
 import { storyGradientKeys } from "../../lib/theme";
+
+const pollSchema = z.object({
+  question: z.string().trim().min(1).max(140),
+  options: z.array(z.string().trim().min(1).max(40)).min(2).max(4),
+});
 
 const createStorySchema = z.object({
   // Text is the story itself for gradient stories, and an optional
@@ -22,6 +42,10 @@ const createStorySchema = z.object({
     .string()
     .refine((k) => storyGradientKeys.includes(k), "Unknown gradient")
     .default("sunset"),
+  // 'everyone' (default) or 'close_friends' — see stories.audience.
+  audience: z.enum(STORY_AUDIENCES).default("everyone"),
+  // Optional poll attached to the story (question + 2–4 options).
+  poll: pollSchema.optional(),
   // Author-uploaded photo (stories are photo-only — no video stories).
   ...mediaFields,
 });
@@ -29,9 +53,10 @@ const createStorySchema = z.object({
 const STORY_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
- * GET /api/stories — live (unexpired) text stories, grouped by author
- * alias, most recently active author first. Expired stories are never
- * returned. Aliases only.
+ * GET /api/stories — live (unexpired) stories, grouped by author alias,
+ * most recently active author first. Expired stories are never
+ * returned. Close-friends stories are only included for their author
+ * and the author's close-friends list. Aliases only.
  */
 export async function GET(request: Request) {
   try {
@@ -40,6 +65,7 @@ export async function GET(request: Request) {
     const { user } = auth;
     const db = getDb();
     const blocked = await blockedPeerIds(user.id);
+    const cfAuthors = new Set(await closeFriendAuthorIds(db, user.id));
 
     const conditions = [gt(stories.expiresAt, new Date())];
     if (blocked.length) {
@@ -58,48 +84,46 @@ export async function GET(request: Request) {
       .orderBy(desc(stories.createdAt))
       .limit(200);
 
+    const visible = rows.filter((r) =>
+      storyVisibleTo(r.story, user.id, cfAuthors),
+    );
+    const pollViews = await pollViewsForStories(
+      db,
+      user.id,
+      visible.map((r) => r.story),
+    );
+
     const groups = new Map<
       string,
       {
         alias: string;
         avatarUrl: string | null;
         isMine: boolean;
+        hasCloseFriends: boolean;
         latestAt: string;
         storyIds: string[];
-        stories: {
-          id: string;
-          text: string;
-          gradientKey: string;
-          mediaUrl: string | null;
-          mediaType: string | null;
-          createdAt: string;
-          expiresAt: string;
-        }[];
+        stories: ReturnType<typeof storyToView>[];
       }
     >();
-    for (const r of rows) {
+    for (const r of visible) {
       let group = groups.get(r.story.authorId);
       if (!group) {
         group = {
           alias: r.authorAlias,
           avatarUrl: r.authorAvatarUrl ?? null,
           isMine: r.story.authorId === user.id,
+          hasCloseFriends: false,
           latestAt: r.story.createdAt.toISOString(),
           storyIds: [],
           stories: [],
         };
         groups.set(r.story.authorId, group);
       }
+      if (r.story.audience === "close_friends") group.hasCloseFriends = true;
       group.storyIds.push(r.story.id);
-      group.stories.push({
-        id: r.story.id,
-        text: r.story.text,
-        gradientKey: r.story.gradientKey,
-        mediaUrl: r.story.mediaUrl ?? null,
-        mediaType: r.story.mediaType ?? null,
-        createdAt: r.story.createdAt.toISOString(),
-        expiresAt: r.story.expiresAt.toISOString(),
-      });
+      group.stories.push(
+        storyToView(r.story, pollViews.get(r.story.id) ?? null),
+      );
     }
     // Stories inside a group play oldest → newest.
     for (const g of groups.values()) g.stories.reverse();
@@ -121,7 +145,7 @@ export async function POST(request: Request) {
     if ("error" in auth) return auth.error;
     const { user, profile } = auth;
 
-    if (!rateLimit(`story:${user.id}`, 10, 60 * 60 * 1000)) {
+    if (!await rateLimit(`story:${user.id}`, 10, 60 * 60 * 1000)) {
       return jsonError(429, "You're posting stories too fast — try again in a bit.");
     }
 
@@ -135,36 +159,114 @@ export async function POST(request: Request) {
       return jsonError(400, "Write something, or add a photo.");
     }
     if (body.text) assertSafeContent(body.text, "Your story");
+    if (body.poll) {
+      assertSafeContent(body.poll.question, "Poll question");
+      for (const option of body.poll.options) {
+        assertSafeContent(option, "Poll option");
+      }
+      if (new Set(body.poll.options).size !== body.poll.options.length) {
+        return jsonError(400, "Poll options must be different from each other.");
+      }
+    }
+
+    const db = getDb();
+    if (body.audience === "close_friends") {
+      const [cf] = await db
+        .select({ id: closeFriends.id })
+        .from(closeFriends)
+        .where(eq(closeFriends.ownerId, user.id))
+        .limit(1);
+      if (!cf) {
+        return jsonError(
+          400,
+          "Add at least one close friend before posting a close-friends story.",
+        );
+      }
+    }
 
     const now = new Date();
-    const db = getDb();
-    const [story] = await db
-      .insert(stories)
-      .values({
-        authorId: user.id,
-        text: body.text,
-        gradientKey: body.gradientKey,
-        mediaUrl: body.mediaUrl ?? null,
-        mediaType: body.mediaType ?? null,
-        expiresAt: new Date(now.getTime() + STORY_TTL_MS),
-      })
-      .returning();
+    const story = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(stories)
+        .values({
+          authorId: user.id,
+          text: body.text,
+          gradientKey: body.gradientKey,
+          audience: body.audience,
+          mediaUrl: body.mediaUrl ?? null,
+          mediaType: body.mediaType ?? null,
+          expiresAt: new Date(now.getTime() + STORY_TTL_MS),
+        })
+        .returning();
+      if (body.poll) {
+        const [poll] = await tx
+          .insert(storyPolls)
+          .values({ storyId: created.id, question: body.poll.question })
+          .returning();
+        await tx.insert(pollOptions).values(
+          body.poll.options.map((text, i) => ({
+            pollId: poll.id,
+            text,
+            position: i,
+          })),
+        );
+      }
+      return created;
+    });
 
+    const pollViews = await pollViewsForStories(db, user.id, [story]);
     return Response.json(
       {
         story: {
-          id: story.id,
-          text: story.text,
-          gradientKey: story.gradientKey,
-          mediaUrl: story.mediaUrl ?? null,
-          mediaType: story.mediaType ?? null,
-          createdAt: story.createdAt.toISOString(),
-          expiresAt: story.expiresAt.toISOString(),
+          ...storyToView(story, pollViews.get(story.id) ?? null),
           authorAlias: profile.alias,
         },
       },
       { status: 201 },
     );
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+/**
+ * DELETE /api/stories?id=<uuid> — delete one of my own stories right
+ * away (instead of waiting for the 24h expiry). Author-only; the
+ * story's uploaded photo is removed from Blob storage too.
+ */
+export async function DELETE(request: Request) {
+  try {
+    const auth = await requireUser(request);
+    if ("error" in auth) return auth.error;
+    const { user } = auth;
+
+    const id = new URL(request.url).searchParams.get("id") ?? "";
+    if (!isUuid(id)) return jsonError(400, "Invalid story id.");
+
+    const db = getDb();
+    const [story] = await db
+      .select()
+      .from(stories)
+      .where(eq(stories.id, id))
+      .limit(1);
+    if (!story) return jsonError(404, "That story no longer exists.");
+    if (story.authorId !== user.id) {
+      return jsonError(403, "You can only delete your own stories.");
+    }
+
+    await db.delete(stories).where(eq(stories.id, id));
+
+    // Best-effort media cleanup — the row is already gone, so a failed
+    // blob delete must not fail the request.
+    if (story.mediaUrl && process.env.BLOB_READ_WRITE_TOKEN) {
+      try {
+        await del(story.mediaUrl);
+      } catch (err) {
+        console.error("Failed to delete story media from Blob:", err);
+      }
+    }
+
+    return Response.json({ ok: true });
   } catch (err) {
     return handleRouteError(err);
   }

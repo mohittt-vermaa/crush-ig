@@ -1,6 +1,7 @@
 import {
   boolean,
   index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -141,6 +142,13 @@ export const profiles = pgTable("profiles", {
     .$type<NotificationPrefs>()
     .notNull()
     .default(DEFAULT_NOTIFICATION_PREFS),
+  /**
+   * Moderation suspension (Phase 5B). A banned profile's owner gets a
+   * 403 from every authenticated API route except GET /api/my (enforced
+   * in lib/api-helpers requireUser) — they can still see their account
+   * state and sign out, but cannot post, comment, claim, or message.
+   */
+  banned: boolean("banned").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -207,6 +215,13 @@ export const posts = pgTable(
       .notNull()
       .default("fade")
       .$type<ReelMotion>(),
+    /**
+     * The daily confession prompt this post answers, when the author
+     * attached it from the composer. Server-validated: it can only ever
+     * be the prompt of the day the post was created (see lib/prompts.ts)
+     * — never free-form author text.
+     */
+    promptText: varchar("prompt_text", { length: 200 }),
     /** Named gradient (see lib/theme storyGradients) for reel cards. */
     gradientKey: varchar("gradient_key", { length: 32 }),
     /** Author-uploaded media (Vercel Blob URL); null for text-only posts. */
@@ -280,6 +295,9 @@ export const messages = pgTable(
   ],
 );
 
+export const REPORT_STATUSES = ["open", "dismissed", "actioned"] as const;
+export type ReportStatus = (typeof REPORT_STATUSES)[number];
+
 export const reports = pgTable(
   "reports",
   {
@@ -295,7 +313,16 @@ export const reports = pgTable(
     }),
     reason: varchar("reason", { length: 64 }).notNull(),
     details: text("details"),
-    status: varchar("status", { length: 16 }).notNull().default("open"),
+    /**
+     * Moderation state (Phase 5B): 'open' until an admin dismisses the
+     * report or acts on it ('actioned' = content removed and/or author
+     * banned), at which point resolvedAt is stamped.
+     */
+    status: varchar("status", { length: 16 })
+      .notNull()
+      .default("open")
+      .$type<ReportStatus>(),
+    resolvedAt: timestamp("resolved_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
@@ -374,6 +401,10 @@ export const follows = pgTable(
  * OWN photo with the text as a caption overlay. Photos are the author's
  * own uploads only; report/block covers stories like everything else.
  */
+/** Who can see a story: everyone, or only the author's close friends. */
+export const STORY_AUDIENCES = ["everyone", "close_friends"] as const;
+export type StoryAudience = (typeof STORY_AUDIENCES)[number];
+
 export const stories = pgTable(
   "stories",
   {
@@ -385,6 +416,15 @@ export const stories = pgTable(
     gradientKey: varchar("gradient_key", { length: 32 })
       .notNull()
       .default("sunset"),
+    /**
+     * 'everyone' (default) or 'close_friends' — a close-friends story is
+     * only ever returned to its author and the author's close-friends
+     * list (enforced in every story-reading API).
+     */
+    audience: varchar("audience", { length: 16 })
+      .notNull()
+      .default("everyone")
+      .$type<StoryAudience>(),
     /** Author-uploaded photo (Vercel Blob URL); null for gradient stories. */
     mediaUrl: text("media_url"),
     /** 'image' — set iff mediaUrl is set (stories are photo-only). */
@@ -472,6 +512,12 @@ export const inboxConfessions = pgTable(
     }),
     /** sha256 hex of the anonymous sender's reply token; null if logged-in. */
     replyTokenHash: text("reply_token_hash"),
+    /**
+     * When the anonymous reply token stops working (30 days after the
+     * confession was sent). Null on rows that predate the column — the
+     * reply route falls back to createdAt + 30 days for those.
+     */
+    replyTokenExpiresAt: timestamp("reply_token_expires_at"),
     body: text("body").notNull(),
     reaction: varchar("reaction", { length: 8 }).$type<InboxReaction>(),
     isRead: boolean("is_read").notNull().default(false),
@@ -507,6 +553,18 @@ export const inboxReplies = pgTable(
   (t) => [index("inbox_replies_confession_idx").on(t.confessionId)],
 );
 
+/**
+ * Fixed-window rate-limit counters, one row per key (e.g. "post:<userId>").
+ * Shared across server instances (the previous limiter was an in-memory
+ * Map, which reset on restart and differed per serverless instance).
+ * Written atomically via INSERT ... ON CONFLICT in lib/rate-limit.ts.
+ */
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(0),
+  windowStart: timestamp("window_start").notNull().defaultNow(),
+});
+
 /** Feedback submitted from Settings → Feedback. Safety-screened text. */
 export const feedback = pgTable(
   "feedback",
@@ -520,4 +578,222 @@ export const feedback = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("feedback_user_idx").on(t.userId)],
+);
+
+// ---------------------------------------------------------------------------
+// Phase 5A: notes, close friends, highlights, story polls, DMs
+// ---------------------------------------------------------------------------
+
+/**
+ * A "note": a short (max 60 chars, safety-screened) status line shown
+ * above the Chats list for 24 hours. One active note per user — the
+ * user_id unique index makes posting a new note replace the old one.
+ */
+export const notes = pgTable(
+  "notes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .unique()
+      .references(() => user.id, { onDelete: "cascade" }),
+    text: varchar("text", { length: 60 }).notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    expiresAt: timestamp("expires_at").notNull(),
+  },
+  (t) => [index("notes_expires_idx").on(t.expiresAt)],
+);
+
+/**
+ * Close friends: owner keeps a private list (by user id server-side;
+ * only aliases are ever exposed). A close-friends story is visible to
+ * its author and to the users on the author's list — nobody else.
+ */
+export const closeFriends = pgTable(
+  "close_friends",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    friendId: text("friend_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("close_friends_pair_unique").on(t.ownerId, t.friendId),
+    index("close_friends_owner_idx").on(t.ownerId),
+    index("close_friends_friend_idx").on(t.friendId),
+  ],
+);
+
+/**
+ * A story highlight: a named, permanent collection of the owner's own
+ * stories on their profile. Highlighted stories stay viewable through
+ * the highlight after their 24h story expiry (the story rows persist —
+ * expiry only removes them from the live stories feed).
+ */
+export const highlights = pgTable(
+  "highlights",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    title: varchar("title", { length: 60 }).notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("highlights_user_idx").on(t.userId)],
+);
+
+export const highlightStories = pgTable(
+  "highlight_stories",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    highlightId: uuid("highlight_id")
+      .notNull()
+      .references(() => highlights.id, { onDelete: "cascade" }),
+    storyId: uuid("story_id")
+      .notNull()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex("highlight_stories_pair_unique").on(t.highlightId, t.storyId),
+    index("highlight_stories_highlight_idx").on(t.highlightId),
+  ],
+);
+
+/** A poll attached to a story (at most one per story). */
+export const storyPolls = pgTable(
+  "story_polls",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storyId: uuid("story_id")
+      .notNull()
+      .unique()
+      .references(() => stories.id, { onDelete: "cascade" }),
+    question: varchar("question", { length: 140 }).notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("story_polls_story_idx").on(t.storyId)],
+);
+
+export const pollOptions = pgTable(
+  "poll_options",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    pollId: uuid("poll_id")
+      .notNull()
+      .references(() => storyPolls.id, { onDelete: "cascade" }),
+    text: varchar("text", { length: 40 }).notNull(),
+    position: integer("position").notNull().default(0),
+  },
+  (t) => [index("poll_options_poll_idx").on(t.pollId)],
+);
+
+/** One vote per user per poll (unique index enforces it). */
+export const pollVotes = pgTable(
+  "poll_votes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    pollId: uuid("poll_id")
+      .notNull()
+      .references(() => storyPolls.id, { onDelete: "cascade" }),
+    optionId: uuid("option_id")
+      .notNull()
+      .references(() => pollOptions.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("poll_votes_poll_user_unique").on(t.pollId, t.userId),
+    index("poll_votes_poll_idx").on(t.pollId),
+  ],
+);
+
+export const CONVERSATION_MEMBER_STATUSES = [
+  "active",
+  "request_pending",
+  "declined",
+] as const;
+export type ConversationMemberStatus =
+  (typeof CONVERSATION_MEMBER_STATUSES)[number];
+
+/**
+ * A direct-message conversation: 1:1 or a group. Consent-first, modelled
+ * on Instagram message requests:
+ * - A 1:1 starts with the creator 'active' and the other member
+ *   'request_pending'. The requester may send up to 3 messages while
+ *   pending; the recipient sees it only under Requests until they
+ *   accept (→ both active) or decline (→ 'declined', hidden from both,
+ *   and the requester cannot re-request for 7 days — see declined_at).
+ * - Group members join 'active' straight away (creating one is limited
+ *   to people the creator already has a connection with — see the API).
+ */
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    isGroup: boolean("is_group").notNull().default(false),
+    title: varchar("title", { length: 80 }),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("conversations_created_by_idx").on(t.createdBy)],
+);
+
+export const conversationMembers = pgTable(
+  "conversation_members",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    status: varchar("status", { length: 16 })
+      .notNull()
+      .default("active")
+      .$type<ConversationMemberStatus>(),
+    /** When this member last opened the conversation (unread maths). */
+    lastReadAt: timestamp("last_read_at"),
+    /** When this member declined a request (7-day re-request cooldown). */
+    declinedAt: timestamp("declined_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("conversation_members_pair_unique").on(
+      t.conversationId,
+      t.userId,
+    ),
+    index("conversation_members_user_idx").on(t.userId),
+    index("conversation_members_conversation_idx").on(t.conversationId),
+  ],
+);
+
+/** A DM message. Safety-screened like every other user text. */
+export const dmMessages = pgTable(
+  "dm_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    senderId: text("sender_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("dm_messages_conversation_idx").on(t.conversationId),
+    index("dm_messages_created_idx").on(t.createdAt),
+  ],
 );

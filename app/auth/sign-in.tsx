@@ -1,8 +1,11 @@
 import { router } from "expo-router";
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { AuthButton, AuthField, AuthShell } from "../../lib/auth-ui";
-import { signInOrSignUp } from "../../lib/auth-client";
+import {
+  resendVerificationEmail,
+  signInOrSignUp,
+} from "../../lib/auth-client";
 import { usePalette } from "../../lib/theme-context";
 
 /**
@@ -17,12 +20,37 @@ export default function SignIn() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Email-verification state (Phase 5C): only ever set when the server
+  // gate is on and sign-in reports the address as unverified — with the
+  // gate off this stays false and nothing below renders.
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendNote, setResendNote] = useState<string | null>(null);
 
   const trimmedEmail = email.trim();
   const formValid = /.+@.+\..+/.test(trimmedEmail) && password.length >= 8;
 
+  async function onResendVerification() {
+    setResendBusy(true);
+    setResendNote(null);
+    try {
+      const res = await resendVerificationEmail(trimmedEmail);
+      setResendNote(
+        res.ok
+          ? "Verification email sent — check your inbox."
+          : (res.message ?? "Could not send the email. Try again."),
+      );
+    } catch {
+      setResendNote("Could not send the email. Try again.");
+    } finally {
+      setResendBusy(false);
+    }
+  }
+
   async function onSubmit() {
     setError(null);
+    setNeedsVerification(false);
+    setResendNote(null);
     if (!formValid) {
       setError(
         password.length < 8
@@ -42,6 +70,11 @@ export default function SignIn() {
         setError(
           "Wrong password for this email — use the password you first signed up with.",
         );
+        return;
+      }
+      if (outcome.status === "email-not-verified") {
+        setNeedsVerification(true);
+        setError("Please verify your email first — check your inbox.");
         return;
       }
       setError(outcome.message);
@@ -92,6 +125,28 @@ export default function SignIn() {
       {error && (
         <Text style={[styles.error, { color: palette.error }]}>{error}</Text>
       )}
+      {needsVerification && (
+        <View style={styles.verifyBox}>
+          <Pressable
+            onPress={onResendVerification}
+            disabled={resendBusy}
+            style={[
+              styles.resendBtn,
+              { borderColor: palette.border },
+              resendBusy && styles.disabled,
+            ]}
+          >
+            <Text style={{ color: palette.text, fontWeight: "700", fontSize: 13.5 }}>
+              {resendBusy ? "Sending…" : "Resend verification email"}
+            </Text>
+          </Pressable>
+          {resendNote && (
+            <Text style={[styles.helper, { color: palette.muted }]}>
+              {resendNote}
+            </Text>
+          )}
+        </View>
+      )}
       <AuthButton
         label="Log in"
         busyLabel="Logging in…"
@@ -105,7 +160,7 @@ export default function SignIn() {
       />
       <Text style={[styles.helper, { color: palette.muted }]}>
         First time here? Just log in — your account and anonymous alias are
-        created automatically. No email verification, ever.
+        created automatically.
       </Text>
     </AuthShell>
   );
@@ -115,4 +170,12 @@ const styles = StyleSheet.create({
   error: { fontSize: 13, lineHeight: 18 },
   divider: { height: StyleSheet.hairlineWidth, marginVertical: 2 },
   helper: { textAlign: "center", fontSize: 12.5, lineHeight: 18 },
+  verifyBox: { gap: 8, alignItems: "stretch" },
+  resendBtn: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  disabled: { opacity: 0.45 },
 });

@@ -15,6 +15,7 @@ import {
 } from "../../lib/db/schema";
 import { mediaFields, mediaPairingError } from "../../lib/media-fields";
 import { toFeedItems } from "../../lib/post-view";
+import { todaysPrompt } from "../../lib/prompts";
 import { rateLimit } from "../../lib/rate-limit";
 import { assertSafeContent } from "../../lib/safety";
 import { storyGradientKeys } from "../../lib/theme";
@@ -29,6 +30,10 @@ const createPostSchema = z.object({
     .string()
     .refine((k) => storyGradientKeys.includes(k), "Unknown gradient")
     .optional(),
+  // Optional daily prompt the author attached from the composer. The
+  // handler only stores it when it equals today's prompt — an arbitrary
+  // value is rejected, so the label can never be free-form text.
+  promptText: z.string().trim().max(200).optional(),
   // Author-uploaded photo/video (Vercel Blob URL from /api/media/upload).
   ...mediaFields,
 });
@@ -76,7 +81,7 @@ export async function POST(request: Request) {
     if ("error" in auth) return auth.error;
     const { user } = auth;
 
-    if (!rateLimit(`post:${user.id}`, 5, 60 * 60 * 1000)) {
+    if (!await rateLimit(`post:${user.id}`, 5, 60 * 60 * 1000)) {
       return jsonError(429, "You're posting too fast — try again in a bit.");
     }
 
@@ -85,6 +90,15 @@ export async function POST(request: Request) {
     if (pairingError) return jsonError(400, pairingError);
     assertSafeContent(body.targetLabel, "Who it's about");
     assertSafeContent(body.context, "Your confession");
+
+    // Daily prompt: store only the genuine prompt of the day.
+    let promptText: string | null = null;
+    if (body.promptText) {
+      if (body.promptText !== todaysPrompt()) {
+        return jsonError(400, "That's not today's prompt.");
+      }
+      promptText = body.promptText;
+    }
 
     const db = getDb();
     const [post] = await db
@@ -98,6 +112,7 @@ export async function POST(request: Request) {
         motion: body.kind === "reel" ? body.motion : "fade",
         gradientKey:
           body.kind === "reel" ? (body.gradientKey ?? "sunset") : null,
+        promptText,
         mediaUrl: body.mediaUrl ?? null,
         mediaType: body.mediaType ?? null,
       })

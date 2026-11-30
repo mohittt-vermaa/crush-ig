@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import {
   handleRouteError,
+  isUuid,
   jsonError,
   requireUser,
 } from "../../../lib/api-helpers";
@@ -17,6 +18,7 @@ export async function DELETE(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid comment id.");
     const db = getDb();
 
     const [comment] = await db

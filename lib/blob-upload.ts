@@ -18,7 +18,7 @@ import { upload } from "@vercel/blob/client";
  */
 
 export interface BlobUploadRequest {
-  /** Storage pathname, e.g. `media/<userId>/<ts>-<rand>.<ext>`. */
+  /** Storage pathname, e.g. `media/<ts>-<random>.<ext>` (no user id). */
   pathname: string;
   /** The file bytes (read from the picker's local URI by the caller). */
   body: Blob;

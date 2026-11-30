@@ -129,8 +129,13 @@ export async function uploadMedia(
   const contentType =
     media.mimeType ?? MIME_BY_EXT[ext] ??
     (media.mediaType === "image" ? "image/jpeg" : "video/mp4");
-  const random = Math.random().toString(36).slice(2, 10);
-  const pathname = `media/${userId}/${Date.now()}-${random}.${ext}`;
+  // Random, non-identifying pathname: the blob URL is public, so it
+  // must never embed the uploader's user id. (userId above is only used
+  // to confirm someone is signed in before uploading.)
+  const random =
+    Math.random().toString(36).slice(2, 12) +
+    Math.random().toString(36).slice(2, 12);
+  const pathname = `media/${Date.now().toString(36)}-${random}.${ext}`;
 
   // The picker returns a local URI on every platform; read it into a
   // Blob for the direct-to-Blob upload.

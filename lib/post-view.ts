@@ -22,6 +22,8 @@ export interface FeedItem {
   kind: string;
   motion: string;
   gradientKey: string | null;
+  /** The daily prompt this post answers, or null. */
+  promptText: string | null;
   mediaUrl: string | null;
   mediaType: string | null;
   isReel: boolean;
@@ -116,6 +118,7 @@ export async function toFeedItems(
     kind: r.post.kind,
     motion: r.post.motion,
     gradientKey: r.post.gradientKey ?? null,
+    promptText: r.post.promptText ?? null,
     mediaUrl: r.post.mediaUrl ?? null,
     mediaType: r.post.mediaType ?? null,
     isReel: r.post.kind === "reel",

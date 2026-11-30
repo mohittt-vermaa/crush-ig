@@ -21,7 +21,7 @@ export async function GET(request: Request) {
     if ("error" in auth) return auth.error;
     const { user, profile } = auth;
 
-    if (!rateLimit(`username-check:${user.id}`, 60, 60 * 1000)) {
+    if (!await rateLimit(`username-check:${user.id}`, 60, 60 * 1000)) {
       return Response.json({
         available: false,
         reason: "Checking too fast — wait a moment.",

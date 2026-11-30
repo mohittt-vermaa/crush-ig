@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   handleRouteError,
+  isUuid,
   jsonError,
   requireUser,
 } from "../../../lib/api-helpers";
@@ -42,6 +43,7 @@ export async function PATCH(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid confession id.");
 
     const existing = await ownConfession(user.id, id);
     if (!existing) return jsonError(404, "That confession no longer exists.");
@@ -88,6 +90,7 @@ export async function DELETE(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid confession id.");
 
     const existing = await ownConfession(user.id, id);
     if (!existing) return jsonError(404, "That confession no longer exists.");

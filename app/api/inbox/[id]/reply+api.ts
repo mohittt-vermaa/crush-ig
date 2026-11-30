@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   handleRouteError,
+  isUuid,
   jsonError,
   requireUser,
 } from "../../../../lib/api-helpers";
@@ -32,6 +33,7 @@ export async function GET(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid confession id.");
 
     const confession = await ownConfession(user.id, id);
     if (!confession) return jsonError(404, "That confession no longer exists.");
@@ -74,8 +76,9 @@ export async function POST(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid confession id.");
 
-    if (!rateLimit(`inbox-reply:${user.id}`, 60, 60 * 60 * 1000)) {
+    if (!await rateLimit(`inbox-reply:${user.id}`, 60, 60 * 60 * 1000)) {
       return jsonError(429, "Too many replies — try again in a bit.");
     }
 

@@ -21,7 +21,7 @@ export async function POST(request: Request, { alias }: { alias: string }) {
     if ("error" in auth) return auth.error;
     const { user } = auth;
 
-    if (!rateLimit(`follow:${user.id}`, 120, 60 * 1000)) {
+    if (!await rateLimit(`follow:${user.id}`, 120, 60 * 1000)) {
       return jsonError(429, "Too many taps — slow down a moment.");
     }
 

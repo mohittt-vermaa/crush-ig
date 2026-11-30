@@ -36,6 +36,10 @@ function ThemedStack() {
         <Stack.Screen name="post/new" options={{ headerShown: true, title: "New confession" }} />
         <Stack.Screen name="post/[id]" options={{ headerShown: true, title: "Confession" }} />
         <Stack.Screen name="chat/[id]" options={{ headerShown: true, title: "Chat" }} />
+        <Stack.Screen name="chat/dm/[id]" options={{ headerShown: true, title: "Messages" }} />
+        <Stack.Screen name="chats/requests" options={{ headerShown: true, title: "Message requests" }} />
+        <Stack.Screen name="chats/new" options={{ headerShown: true, title: "New message" }} />
+        <Stack.Screen name="highlight/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="activity" options={{ headerShown: true, title: "Activity" }} />
         <Stack.Screen name="reels" options={{ headerShown: false }} />
         <Stack.Screen name="story/new" options={{ headerShown: true, title: "New story" }} />
@@ -43,7 +47,9 @@ function ThemedStack() {
         <Stack.Screen name="inbox" options={{ headerShown: true, title: "Inbox" }} />
         <Stack.Screen name="inbox/[id]" options={{ headerShown: true, title: "Confession" }} />
         <Stack.Screen name="settings" options={{ headerShown: true, title: "Settings" }} />
+        <Stack.Screen name="admin" options={{ headerShown: true, title: "Moderation" }} />
         <Stack.Screen name="settings/username" options={{ headerShown: true, title: "Username" }} />
+        <Stack.Screen name="settings/close-friends" options={{ headerShown: true, title: "Close friends" }} />
         <Stack.Screen name="settings/feedback" options={{ headerShown: true, title: "Feedback" }} />
         <Stack.Screen name="legal/privacy" options={{ headerShown: true, title: "Privacy Policy" }} />
         <Stack.Screen name="legal/terms" options={{ headerShown: true, title: "Terms" }} />

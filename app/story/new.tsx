@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
 import {
@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { apiFetch } from "../../lib/api";
+import { apiFetch, type CloseFriendCandidate } from "../../lib/api";
 import { GradientView, Icon } from "../../lib/components";
 import {
   pickMediaFromLibrary,
@@ -30,6 +30,12 @@ export default function NewStory() {
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
   const [gradientKey, setGradientKey] = useState<string>("sunset");
+  const [audience, setAudience] = useState<"everyone" | "close_friends">(
+    "everyone",
+  );
+  const [pollOn, setPollOn] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState("");
+  const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
   const [photo, setPhoto] = useState<PickedMedia | null>(null);
   const [uploaded, setUploaded] = useState<{
     mediaUrl: string;
@@ -38,6 +44,14 @@ export default function NewStory() {
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // The audience selector only appears once the user HAS close friends.
+  const cfQuery = useQuery({
+    queryKey: ["close-friends"],
+    queryFn: () =>
+      apiFetch<{ friends: CloseFriendCandidate[] }>("/api/close-friends"),
+  });
+  const closeFriendCount = cfQuery.data?.friends.length ?? 0;
 
   const create = useMutation({
     mutationFn: async () => {
@@ -57,6 +71,15 @@ export default function NewStory() {
         body: JSON.stringify({
           text: text.trim(),
           gradientKey,
+          audience,
+          ...(pollOn
+            ? {
+                poll: {
+                  question: pollQuestion.trim(),
+                  options: pollOptions.map((o) => o.trim()),
+                },
+              }
+            : {}),
           ...(mediaPayload ?? {}),
         }),
       });
@@ -90,6 +113,21 @@ export default function NewStory() {
     if (text.trim().length > 0) {
       const problem = safetyProblem(text);
       if (problem) return setError(problem);
+    }
+    if (pollOn) {
+      if (pollQuestion.trim().length < 1)
+        return setError("Give your poll a question.");
+      const qProblem = safetyProblem(pollQuestion);
+      if (qProblem) return setError(qProblem);
+      const opts = pollOptions.map((o) => o.trim());
+      if (opts.some((o) => o.length < 1))
+        return setError("Fill in every poll option.");
+      if (new Set(opts).size !== opts.length)
+        return setError("Poll options must be different from each other.");
+      for (const o of opts) {
+        const oProblem = safetyProblem(o);
+        if (oProblem) return setError(oProblem);
+      }
     }
     create.mutate();
   }
@@ -173,6 +211,107 @@ export default function NewStory() {
         {text.length}/{MAX}
       </Text>
       {error && <Text style={styles.error}>{error}</Text>}
+
+      {/* Audience — the Close friends option appears once the user has
+          at least one close friend (managed in Settings). */}
+      {closeFriendCount > 0 && (
+        <>
+          <Text style={styles.label}>Who can see this</Text>
+          <View style={styles.audienceRow}>
+            <Pressable
+              style={[
+                styles.audienceChip,
+                audience === "everyone" && styles.audienceChipActive,
+              ]}
+              onPress={() => setAudience("everyone")}
+            >
+              <Text
+                style={[
+                  styles.audienceChipText,
+                  audience === "everyone" && styles.audienceChipTextActive,
+                ]}
+              >
+                Everyone
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.audienceChip,
+                audience === "close_friends" && styles.cfChipActive,
+              ]}
+              onPress={() => setAudience("close_friends")}
+            >
+              <Text
+                style={[
+                  styles.audienceChipText,
+                  audience === "close_friends" &&
+                    styles.audienceChipTextActive,
+                ]}
+              >
+                ★ Close friends ({closeFriendCount})
+              </Text>
+            </Pressable>
+          </View>
+        </>
+      )}
+
+      {/* Optional poll */}
+      <Pressable
+        style={styles.pollToggle}
+        onPress={() => setPollOn((v) => !v)}
+      >
+        <Text style={styles.pollToggleText}>
+          {pollOn ? "✕ Remove poll" : "＋ Add a poll"}
+        </Text>
+      </Pressable>
+      {pollOn && (
+        <View style={styles.pollBox}>
+          <TextInput
+            style={styles.input}
+            placeholder="Ask a question…"
+            placeholderTextColor={theme.muted}
+            value={pollQuestion}
+            onChangeText={setPollQuestion}
+            maxLength={140}
+          />
+          {pollOptions.map((option, i) => (
+            <View key={i} style={styles.pollOptionRow}>
+              <TextInput
+                style={[styles.input, { flex: 1 }]}
+                placeholder={`Option ${i + 1}`}
+                placeholderTextColor={theme.muted}
+                value={option}
+                onChangeText={(t) =>
+                  setPollOptions((prev) =>
+                    prev.map((o, j) => (j === i ? t : o)),
+                  )
+                }
+                maxLength={40}
+              />
+              {pollOptions.length > 2 && (
+                <Pressable
+                  hitSlop={8}
+                  onPress={() =>
+                    setPollOptions((prev) =>
+                      prev.filter((_, j) => j !== i),
+                    )
+                  }
+                >
+                  <Text style={styles.removePhoto}>Remove</Text>
+                </Pressable>
+              )}
+            </View>
+          ))}
+          {pollOptions.length < 4 && (
+            <Pressable
+              hitSlop={6}
+              onPress={() => setPollOptions((prev) => [...prev, ""])}
+            >
+              <Text style={styles.addOption}>+ Add option</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
 
       {!photo && (
         <>
@@ -302,6 +441,27 @@ const styles = StyleSheet.create({
     textTransform: "capitalize",
   },
   error: { color: theme.error },
+  audienceRow: { flexDirection: "row", gap: 8 },
+  audienceChip: {
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: theme.surface,
+  },
+  audienceChipActive: {
+    backgroundColor: theme.primary,
+    borderColor: theme.primary,
+  },
+  cfChipActive: { backgroundColor: "#16A34A", borderColor: "#16A34A" },
+  audienceChipText: { color: theme.text, fontSize: 13, fontWeight: "600" },
+  audienceChipTextActive: { color: "#fff", fontWeight: "700" },
+  pollToggle: { alignSelf: "flex-start" },
+  pollToggleText: { color: theme.primaryDark, fontWeight: "700", fontSize: 14 },
+  pollBox: { gap: 10 },
+  pollOptionRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  addOption: { color: theme.primaryDark, fontWeight: "700", fontSize: 13 },
   buttonWrap: { borderRadius: 999, marginTop: 4 },
   button: {
     borderRadius: 999,

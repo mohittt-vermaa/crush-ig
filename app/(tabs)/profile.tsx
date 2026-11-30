@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
 import {
+  Image,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -13,7 +15,14 @@ import {
   View,
 } from "react-native";
 import QRCode from "react-native-qrcode-svg";
-import { apiFetch, type ClaimView, type FeedPost, type MyData } from "../../lib/api";
+import {
+  apiFetch,
+  type ClaimView,
+  type FeedPost,
+  type HighlightView,
+  type MyData,
+  type StoryItem,
+} from "../../lib/api";
 import { signOut } from "../../lib/auth-client";
 import {
   AliasAvatar,
@@ -21,6 +30,7 @@ import {
   ErrorView,
   Glyph,
   GradientRing,
+  GradientView,
   GridSkeleton,
   PostTile,
   ProfileSkeleton,
@@ -30,7 +40,7 @@ import {
 import { pickMediaFromLibrary, uploadMedia } from "../../lib/media";
 import { safetyProblem } from "../../lib/safety";
 import { copyLinkToClipboard, SITE_ORIGIN } from "../../lib/share";
-import { theme } from "../../lib/theme";
+import { storyGradientPair, theme } from "../../lib/theme";
 import { usePalette } from "../../lib/theme-context";
 
 export default function Profile() {
@@ -43,6 +53,10 @@ export default function Profile() {
   const [bioError, setBioError] = useState<string | null>(null);
   const [showQr, setShowQr] = useState(false);
   const [changingPhoto, setChangingPhoto] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [highlightTitle, setHighlightTitle] = useState("");
+  const [pickedStories, setPickedStories] = useState<string[]>([]);
+  const [highlightError, setHighlightError] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey: ["my"],
@@ -68,6 +82,48 @@ export default function Profile() {
     queryFn: () => apiFetch<{ posts: FeedPost[] }>("/api/saved"),
     enabled: segment === "saved",
   });
+  const highlightsQuery = useQuery({
+    queryKey: ["highlights"],
+    queryFn: () =>
+      apiFetch<{ highlights: HighlightView[] }>("/api/highlights"),
+  });
+  const myStoriesQuery = useQuery({
+    queryKey: ["my-stories"],
+    queryFn: () =>
+      apiFetch<{ stories: (StoryItem & { expired: boolean })[] }>(
+        "/api/highlights/my-stories",
+      ),
+    enabled: pickerOpen,
+  });
+  const createHighlight = useMutation({
+    mutationFn: () =>
+      apiFetch("/api/highlights", {
+        method: "POST",
+        body: JSON.stringify({
+          title: highlightTitle.trim(),
+          storyIds: pickedStories,
+        }),
+      }),
+    onSuccess: () => {
+      setPickerOpen(false);
+      setHighlightTitle("");
+      setPickedStories([]);
+      setHighlightError(null);
+      queryClient.invalidateQueries({ queryKey: ["highlights"] });
+      showToast("Highlight created.");
+    },
+    onError: (e) => setHighlightError((e as Error).message),
+  });
+
+  function onCreateHighlight() {
+    if (highlightTitle.trim().length < 1)
+      return setHighlightError("Give the highlight a title.");
+    const problem = safetyProblem(highlightTitle);
+    if (problem) return setHighlightError(problem);
+    if (pickedStories.length < 1)
+      return setHighlightError("Pick at least one story.");
+    createHighlight.mutate();
+  }
 
   const saveAvatar = useMutation({
     mutationFn: (avatarUrl: string | null) =>
@@ -398,6 +454,54 @@ export default function Profile() {
         </Pressable>
       </View>
 
+      {/* Story highlights */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.highlightsRow}
+      >
+        <Pressable
+          style={styles.highlightItem}
+          onPress={() => {
+            setHighlightError(null);
+            setPickerOpen(true);
+          }}
+        >
+          <View style={styles.highlightNewCircle}>
+            <Text style={styles.highlightNewPlus}>+</Text>
+          </View>
+          <Text style={styles.highlightLabel} numberOfLines={1}>
+            New
+          </Text>
+        </Pressable>
+        {(highlightsQuery.data?.highlights ?? []).map((h) => (
+          <Pressable
+            key={h.id}
+            style={styles.highlightItem}
+            onPress={() => router.push(`/highlight/${h.id}`)}
+          >
+            {h.coverMediaUrl ? (
+              <Image
+                source={{ uri: h.coverMediaUrl }}
+                style={styles.highlightCover}
+              />
+            ) : (
+              <GradientView
+                colors={storyGradientPair(h.coverGradientKey)}
+                style={styles.highlightCover}
+              >
+                <Text style={styles.highlightCoverLetter}>
+                  {h.title.charAt(0).toUpperCase()}
+                </Text>
+              </GradientView>
+            )}
+            <Text style={styles.highlightLabel} numberOfLines={1}>
+              {h.title}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+
       {/* Segmented Posts | Saved */}
       <View style={styles.segmentRow}>
         {(["posts", "saved"] as const).map((s) => (
@@ -502,6 +606,112 @@ export default function Profile() {
         <Text style={styles.signOutText}>Sign out</Text>
       </Pressable>
     </ScrollView>
+
+    {/* New-highlight story picker (my stories, incl. expired ones) */}
+    <Modal
+      visible={pickerOpen}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setPickerOpen(false)}
+    >
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>New highlight</Text>
+          <TextInput
+            style={styles.highlightInput}
+            placeholder="Highlight title…"
+            placeholderTextColor={theme.muted}
+            value={highlightTitle}
+            onChangeText={setHighlightTitle}
+            maxLength={60}
+          />
+          <Text style={styles.modalHint}>
+            Pick stories — expired ones stay viewable in the highlight.
+          </Text>
+          <ScrollView style={{ maxHeight: 260 }}>
+            {(myStoriesQuery.data?.stories ?? []).length === 0 ? (
+              <Text style={styles.modalHint}>
+                {myStoriesQuery.isPending
+                  ? "Loading your stories…"
+                  : "You haven't posted any stories yet."}
+              </Text>
+            ) : (
+              (myStoriesQuery.data?.stories ?? []).map((s) => {
+                const picked = pickedStories.includes(s.id);
+                return (
+                  <Pressable
+                    key={s.id}
+                    style={styles.pickerRow}
+                    onPress={() =>
+                      setPickedStories((prev) =>
+                        picked
+                          ? prev.filter((x) => x !== s.id)
+                          : [...prev, s.id],
+                      )
+                    }
+                  >
+                    {s.mediaUrl ? (
+                      <Image
+                        source={{ uri: s.mediaUrl }}
+                        style={styles.pickerThumb}
+                      />
+                    ) : (
+                      <GradientView
+                        colors={storyGradientPair(s.gradientKey)}
+                        style={styles.pickerThumb}
+                      />
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.pickerText} numberOfLines={1}>
+                        {s.text || "(photo story)"}
+                      </Text>
+                      <Text style={styles.pickerSub}>
+                        {new Date(s.createdAt).toLocaleDateString()}
+                        {s.expired ? " · expired" : " · live"}
+                        {s.audience === "close_friends"
+                          ? " · close friends"
+                          : ""}
+                      </Text>
+                    </View>
+                    <View
+                      style={[styles.check, picked && styles.checkOn]}
+                    >
+                      <Text style={styles.checkText}>
+                        {picked ? "✓" : ""}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })
+            )}
+          </ScrollView>
+          {highlightError && (
+            <Text style={styles.errorInline}>{highlightError}</Text>
+          )}
+          <View style={styles.rowBtns}>
+            <Pressable
+              style={[styles.declineBtn, { flex: 1, alignItems: "center" }]}
+              onPress={() => setPickerOpen(false)}
+            >
+              <Text style={styles.declineText}>Cancel</Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.acceptBtn,
+                { flex: 1, alignItems: "center" },
+                createHighlight.isPending && styles.disabled,
+              ]}
+              disabled={createHighlight.isPending}
+              onPress={onCreateHighlight}
+            >
+              <Text style={styles.btnText}>
+                {createHighlight.isPending ? "Creating…" : "Create highlight"}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
     <Toast toast={toast} />
     </>
   );
@@ -671,6 +881,86 @@ const styles = StyleSheet.create({
   },
   bioCounter: { color: theme.muted, fontSize: 11, textAlign: "right" },
   errorInline: { color: theme.error, fontSize: 13 },
+  highlightsRow: {
+    paddingHorizontal: 16,
+    paddingTop: 18,
+    gap: 16,
+  },
+  highlightItem: { alignItems: "center", gap: 5, width: 68 },
+  highlightCover: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  highlightCoverLetter: { color: "#fff", fontWeight: "800", fontSize: 20 },
+  highlightNewCircle: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    borderWidth: 1.5,
+    borderColor: theme.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  highlightNewPlus: { color: theme.text, fontSize: 26, fontWeight: "300" },
+  highlightLabel: { color: theme.text, fontSize: 11.5, maxWidth: 68 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 400,
+    backgroundColor: theme.card,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 20,
+    gap: 12,
+  },
+  modalTitle: { fontSize: 17, fontWeight: "800", color: theme.text },
+  modalHint: { fontSize: 12.5, color: theme.muted, lineHeight: 17 },
+  highlightInput: {
+    backgroundColor: theme.surface,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 15,
+    color: theme.text,
+  },
+  pickerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 7,
+  },
+  pickerThumb: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    overflow: "hidden",
+  },
+  pickerText: { color: theme.text, fontSize: 14, fontWeight: "600" },
+  pickerSub: { color: theme.muted, fontSize: 12 },
+  check: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1.5,
+    borderColor: theme.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  checkOn: { backgroundColor: theme.primary, borderColor: theme.primary },
+  checkText: { color: "#fff", fontWeight: "800", fontSize: 13 },
   segmentRow: {
     flexDirection: "row",
     marginHorizontal: 16,

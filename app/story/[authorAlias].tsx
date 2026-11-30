@@ -1,7 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
+  Animated,
+  Easing,
   Image,
   Pressable,
   StyleSheet,
@@ -13,12 +15,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { apiFetch, type StoryGroup } from "../../lib/api";
 import {
   AliasAvatar,
+  ConfirmDeleteModal,
   EmptyView,
   Glyph,
   GradientView,
   LoadingView,
   timeAgo,
 } from "../../lib/components";
+import { StoryPollCard } from "../../lib/poll-card";
 import { storyGradientPair, theme } from "../../lib/theme";
 
 const STORY_MS = 5000;
@@ -29,6 +33,8 @@ export default function StoryViewer() {
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(0);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const queryClient = useQueryClient();
 
   const query = useQuery({
     queryKey: ["stories"],
@@ -42,15 +48,46 @@ export default function StoryViewer() {
   const stories = group?.stories ?? [];
   const story = stories[Math.min(index, Math.max(stories.length - 1, 0))];
 
-  // Auto-advance; close when the last story finishes.
+  // Auto-advance; close when the last story finishes. Paused while the
+  // delete confirmation is up.
   useEffect(() => {
-    if (!story) return;
+    if (!story || confirmDelete) return;
     const t = setTimeout(() => {
       if (index < stories.length - 1) setIndex(index + 1);
       else router.back();
     }, STORY_MS);
     return () => clearTimeout(t);
-  }, [story, index, stories.length]);
+  }, [story, index, stories.length, confirmDelete]);
+
+  // Progress bar for the active segment: animates 0→100% over the same
+  // STORY_MS window as the auto-advance timer, resetting on story change.
+  const [progress] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (!story || confirmDelete) return;
+    progress.setValue(0);
+    const anim = Animated.timing(progress, {
+      toValue: 1,
+      duration: STORY_MS,
+      easing: Easing.linear,
+      useNativeDriver: false,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [story, confirmDelete, progress]);
+  const activeWidth = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0%", "100%"],
+  });
+
+  const remove = useMutation({
+    mutationFn: (storyId: string) =>
+      apiFetch(`/api/stories?id=${storyId}`, { method: "DELETE" }),
+    onSuccess: () => {
+      setConfirmDelete(false);
+      queryClient.invalidateQueries({ queryKey: ["stories"] });
+      router.back();
+    },
+  });
 
   if (query.isPending) return <LoadingView label="Loading story…" />;
   if (!group || !story) {
@@ -87,12 +124,18 @@ export default function StoryViewer() {
       <View style={[styles.segments, { paddingTop: insets.top + 14 }]}>
         {stories.map((s, i) => (
           <View key={s.id} style={styles.segmentTrack}>
-            <View
-              style={[
-                styles.segmentFill,
-                { width: i < index ? "100%" : i === index ? "55%" : "0%" },
-              ]}
-            />
+            {i === index ? (
+              <Animated.View
+                style={[styles.segmentFill, { width: activeWidth }]}
+              />
+            ) : (
+              <View
+                style={[
+                  styles.segmentFill,
+                  { width: i < index ? "100%" : "0%" },
+                ]}
+              />
+            )}
           </View>
         ))}
       </View>
@@ -102,11 +145,35 @@ export default function StoryViewer() {
         <AliasAvatar alias={group.alias} imageUrl={group.avatarUrl} size={34} />
         <Text style={styles.alias}>{group.alias}</Text>
         <Text style={styles.time}>{timeAgo(story.createdAt)}</Text>
+        {story.audience === "close_friends" && (
+          <View style={styles.cfChip}>
+            <Text style={styles.cfChipText}>★ Close friends</Text>
+          </View>
+        )}
         <View style={{ flex: 1 }} />
+        {group.isMine ? (
+          <Pressable
+            onPress={() => setConfirmDelete(true)}
+            hitSlop={10}
+            style={styles.deleteBtn}
+          >
+            <Text style={styles.deleteText}>Delete</Text>
+          </Pressable>
+        ) : null}
         <Pressable onPress={() => router.back()} hitSlop={10}>
           <Glyph name="close" size={22} color="#fff" />
         </Pressable>
       </View>
+
+      <ConfirmDeleteModal
+        visible={confirmDelete}
+        title="Delete this story?"
+        message="The story will be removed right away instead of expiring on its own. This can't be undone."
+        cancelLabel="Keep it"
+        pending={remove.isPending}
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() => remove.mutate(story.id)}
+      />
 
       {/* Story text: centered on gradient stories; a caption bar at the
           bottom on photo stories. */}
@@ -124,6 +191,27 @@ export default function StoryViewer() {
       ) : (
         <View style={styles.body}>
           <Text style={styles.storyText}>{story.text}</Text>
+        </View>
+      )}
+
+      {/* Poll (above the tap zones so its buttons stay tappable) */}
+      {story.poll && (
+        <View
+          style={[
+            styles.pollWrap,
+            {
+              bottom:
+                Math.max(34, insets.bottom + 10) + (isPhoto && story.text ? 76 : 0),
+            },
+          ]}
+        >
+          <StoryPollCard
+            storyId={story.id}
+            poll={story.poll}
+            onVoted={() =>
+              queryClient.invalidateQueries({ queryKey: ["stories"] })
+            }
+          />
         </View>
       )}
 
@@ -169,6 +257,21 @@ const styles = StyleSheet.create({
   },
   alias: { color: "#fff", fontWeight: "800", fontSize: 14 },
   time: { color: "rgba(255,255,255,0.85)", fontSize: 12 },
+  cfChip: {
+    backgroundColor: "#16A34A",
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  cfChipText: { color: "#fff", fontSize: 11, fontWeight: "800" },
+  pollWrap: { position: "absolute", left: 16, right: 16, zIndex: 6 },
+  deleteBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(0,0,0,0.35)",
+  },
+  deleteText: { color: "#fff", fontSize: 12, fontWeight: "700" },
   body: {
     flex: 1,
     alignItems: "center",

@@ -43,6 +43,8 @@ export interface FeedPost {
   kind: string;
   motion: string;
   gradientKey: string | null;
+  /** The daily prompt this post answers, or null. */
+  promptText: string | null;
   mediaUrl: string | null;
   mediaType: string | null;
   isReel: boolean;
@@ -74,23 +76,105 @@ export interface CommentView {
   isMine: boolean;
 }
 
+export interface StoryPollOption {
+  id: string;
+  text: string;
+  position: number;
+  /** Null while results are hidden (before voting, for non-authors). */
+  votes: number | null;
+  percent: number | null;
+}
+
+export interface StoryPoll {
+  id: string;
+  question: string;
+  options: StoryPollOption[];
+  myVoteOptionId: string | null;
+  totalVotes: number | null;
+}
+
 export interface StoryItem {
   id: string;
   text: string;
   gradientKey: string;
   mediaUrl: string | null;
   mediaType: string | null;
+  audience: string;
   createdAt: string;
   expiresAt: string;
+  poll: StoryPoll | null;
 }
 
 export interface StoryGroup {
   alias: string;
   avatarUrl: string | null;
   isMine: boolean;
+  /** True when the group contains a close-friends story (green ring). */
+  hasCloseFriends: boolean;
   latestAt: string;
   storyIds: string[];
   stories: StoryItem[];
+}
+
+export interface NoteView {
+  id: string;
+  text: string;
+  createdAt: string;
+  expiresAt: string;
+  authorAlias: string;
+  authorAvatarUrl: string | null;
+  isMine: boolean;
+}
+
+export interface CloseFriendCandidate {
+  alias: string;
+  avatarUrl: string | null;
+  isCloseFriend: boolean;
+}
+
+export interface HighlightView {
+  id: string;
+  title: string;
+  createdAt: string;
+  coverMediaUrl: string | null;
+  coverGradientKey: string;
+  stories: StoryItem[];
+}
+
+export interface ConversationMemberView {
+  alias: string;
+  avatarUrl: string | null;
+  isMe: boolean;
+  status: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  isGroup: boolean;
+  title: string;
+  members: ConversationMemberView[];
+  myStatus: string;
+  lastMessage: {
+    text: string;
+    createdAt: string;
+    senderAlias: string;
+    isMine: boolean;
+  } | null;
+  unreadCount: number;
+  updatedAt: string;
+}
+
+export interface ConversationRequest extends ConversationSummary {
+  messages: { id: string; text: string; createdAt: string }[];
+}
+
+export interface DmMessageView {
+  id: string;
+  text: string;
+  createdAt: string;
+  senderAlias: string;
+  senderAvatarUrl: string | null;
+  isMine: boolean;
 }
 
 export interface ExploreAlias {
@@ -176,6 +260,8 @@ export interface ChatView {
 }
 
 export interface MyData {
+  /** True when the signed-in account is a moderation admin (server-set). */
+  isAdmin: boolean;
   profile: {
     alias: string;
     bio: string | null;
@@ -183,11 +269,30 @@ export interface MyData {
     linkSlug: string;
     linkEnabled: boolean;
     notificationPrefs: NotificationPrefs;
+    /** True when a moderator has suspended this account. */
+    banned: boolean;
   };
   stats: { posts: number; followers: number; following: number };
   myPosts: (FeedPost & { claims: ClaimView[] })[];
   myClaims: (ClaimView & { targetLabel: string })[];
   chats: ChatView[];
+}
+
+/** One row of the admin moderation queue (aliases only, like everything). */
+export interface AdminReportView {
+  id: string;
+  reason: string;
+  details: string | null;
+  status: string;
+  createdAt: string;
+  resolvedAt: string | null;
+  reporterAlias: string;
+  targetType: "post" | "message";
+  targetId: string;
+  /** Snippet of the reported content, or "content already removed". */
+  targetPreview: string;
+  /** Alias of the reported content's author; null if content is gone. */
+  targetAuthorAlias: string | null;
 }
 
 export interface MessageView {

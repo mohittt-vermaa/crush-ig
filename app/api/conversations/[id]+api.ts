@@ -1,0 +1,182 @@
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import {
+  handleRouteError,
+  isUuid,
+  jsonError,
+  requireUser,
+} from "../../../lib/api-helpers";
+import {
+  conversationMessages,
+  conversationSummary,
+  membersWithProfiles,
+  myMembership,
+} from "../../../lib/conversations";
+import { getDb } from "../../../lib/db";
+import {
+  conversationMembers,
+  conversations,
+  dmMessages,
+} from "../../../lib/db/schema";
+import { rateLimit } from "../../../lib/rate-limit";
+import { assertSafeContent } from "../../../lib/safety";
+
+/** Max messages the requester can send before the request is accepted. */
+const PENDING_MESSAGE_LIMIT = 3;
+
+const sendSchema = z.object({
+  text: z.string().trim().min(1).max(1000),
+});
+
+async function loadConversation(id: string) {
+  const db = getDb();
+  const [conv] = await db
+    .select()
+    .from(conversations)
+    .where(eq(conversations.id, id))
+    .limit(1);
+  return conv ?? null;
+}
+
+/**
+ * GET /api/conversations/:id — the conversation + its messages.
+ * Members only; a declined membership sees nothing (404).
+ */
+export async function GET(request: Request, { id }: { id: string }) {
+  try {
+    const auth = await requireUser(request);
+    if ("error" in auth) return auth.error;
+    const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid conversation id.");
+
+    const conv = await loadConversation(id);
+    if (!conv) return jsonError(404, "That conversation no longer exists.");
+    const db = getDb();
+    const mine = await myMembership(db, id, user.id);
+    if (!mine || mine.status === "declined") {
+      return jsonError(404, "That conversation no longer exists.");
+    }
+
+    const summary = await conversationSummary(db, user.id, conv, mine);
+    const rows = await conversationMessages(db, id);
+    return Response.json({
+      conversation: summary,
+      messages: rows.map((r) => ({
+        id: r.message.id,
+        text: r.message.text,
+        createdAt: r.message.createdAt.toISOString(),
+        senderAlias: r.senderAlias,
+        senderAvatarUrl: r.senderAvatarUrl ?? null,
+        isMine: r.message.senderId === user.id,
+      })),
+    });
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+/**
+ * POST /api/conversations/:id {text} — send a message.
+ * - Active members message freely (safety filter + 60/min rate limit).
+ * - While a 1:1 request is pending, only the requester may send, and
+ *   only up to 3 messages; the recipient must accept before replying.
+ */
+export async function POST(request: Request, { id }: { id: string }) {
+  try {
+    const auth = await requireUser(request);
+    if ("error" in auth) return auth.error;
+    const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid conversation id.");
+
+    if (!(await rateLimit(`dm:${user.id}`, 60, 60 * 1000))) {
+      return jsonError(429, "You're sending messages too fast — slow down a moment.");
+    }
+
+    const body = sendSchema.parse(await request.json());
+    assertSafeContent(body.text, "Message");
+
+    const conv = await loadConversation(id);
+    if (!conv) return jsonError(404, "That conversation no longer exists.");
+    const db = getDb();
+    const mine = await myMembership(db, id, user.id);
+    if (!mine || mine.status === "declined") {
+      return jsonError(404, "That conversation no longer exists.");
+    }
+    if (mine.status === "request_pending") {
+      return jsonError(403, "Accept the request before you reply.");
+    }
+
+    if (!conv.isGroup) {
+      const members = await membersWithProfiles(db, id);
+      const other = members.find((m) => m.member.userId !== user.id)?.member;
+      if (other?.status === "declined") {
+        return jsonError(403, "This conversation is closed.");
+      }
+      if (other?.status === "request_pending") {
+        // I'm the requester in a still-pending request: 3-message cap.
+        const sentCount = await db
+          .select({ id: dmMessages.id })
+          .from(dmMessages)
+          .where(
+            and(
+              eq(dmMessages.conversationId, id),
+              eq(dmMessages.senderId, user.id),
+            ),
+          );
+        if (sentCount.length >= PENDING_MESSAGE_LIMIT) {
+          return jsonError(
+            403,
+            "You can send up to 3 messages until they accept your request.",
+          );
+        }
+      }
+    }
+
+    const [message] = await db
+      .insert(dmMessages)
+      .values({ conversationId: id, senderId: user.id, text: body.text })
+      .returning();
+
+    return Response.json(
+      {
+        message: {
+          id: message.id,
+          text: message.text,
+          createdAt: message.createdAt.toISOString(),
+          senderAlias: auth.profile.alias,
+          senderAvatarUrl: auth.profile.avatarUrl ?? null,
+          isMine: true,
+        },
+      },
+      { status: 201 },
+    );
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+/**
+ * DELETE /api/conversations/:id — leave the conversation (removes my
+ * membership). Works for groups and 1:1s alike.
+ */
+export async function DELETE(request: Request, { id }: { id: string }) {
+  try {
+    const auth = await requireUser(request);
+    if ("error" in auth) return auth.error;
+    const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid conversation id.");
+
+    const db = getDb();
+    await db
+      .delete(conversationMembers)
+      .where(
+        and(
+          eq(conversationMembers.conversationId, id),
+          eq(conversationMembers.userId, user.id),
+        ),
+      );
+    return Response.json({ ok: true });
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}

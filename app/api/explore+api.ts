@@ -2,6 +2,7 @@ import { and, desc, eq, ilike, notInArray, or, sql } from "drizzle-orm";
 import {
   blockedPeerIds,
   handleRouteError,
+  jsonError,
   requireUser,
 } from "../../lib/api-helpers";
 import { getDb } from "../../lib/db";
@@ -28,6 +29,9 @@ export async function GET(request: Request) {
 
     const params = new URL(request.url).searchParams;
     const q = params.get("q")?.trim() ?? "";
+    if (q.length > 100) {
+      return jsonError(400, "Search is limited to 100 characters.");
+    }
     const category = params.get("category");
     const sort = params.get("sort");
     const blocked = await blockedPeerIds(user.id);

@@ -48,7 +48,48 @@ export const { useSession, signIn, signUp, signOut } = authClient;
 export type SignInOutcome =
   | { status: "signed-in"; isNewAccount: boolean }
   | { status: "wrong-password" }
+  /**
+   * Email verification is required but this address isn't verified yet
+   * (Phase 5C). Only reachable while the server gate
+   * (EMAIL_VERIFICATION_ENABLED in lib/auth.ts) is on — with the gate
+   * off, sign-in never fails this way and sign-up always returns a
+   * session, so this outcome simply never occurs.
+   */
+  | { status: "email-not-verified" }
   | { status: "error"; message: string };
+
+/** True when a Better Auth error is the EMAIL_NOT_VERIFIED 403. */
+function isEmailNotVerifiedError(error: unknown): boolean {
+  const e = error as
+    | { code?: string; status?: number; message?: string }
+    | null
+    | undefined;
+  if (!e) return false;
+  if (typeof e.code === "string" && e.code.includes("EMAIL_NOT_VERIFIED")) {
+    return true;
+  }
+  // Fallback if a future client version drops the code: the 403 whose
+  // message talks about verification (other sign-in failures are 401).
+  return e.status === 403 && /verif/i.test(e.message ?? "");
+}
+
+/**
+ * Ask the server to send a fresh verification email (Phase 5C). Only
+ * meaningful while the server verification gate is on; the sign-in
+ * screen only shows the button after an email-not-verified outcome.
+ */
+export async function resendVerificationEmail(
+  email: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const res = await authClient
+    .sendVerificationEmail({ email, callbackURL: "/" })
+    .catch(() => null);
+  if (res && !res.error) return { ok: true };
+  return {
+    ok: false,
+    message: res?.error?.message ?? "Could not send the email. Try again.",
+  };
+}
 
 /** Confirm a session cookie actually stuck (see useSessionGate's comment). */
 async function sessionEstablished(): Promise<boolean> {
@@ -87,12 +128,24 @@ export async function signInOrSignUp(
           message: "Signed in, but the session didn't stick. Please retry.",
         };
   }
+  // Verification gate on + this email unverified → Better Auth 403s the
+  // sign-in with EMAIL_NOT_VERIFIED. Don't fall through to sign-up (it
+  // would just report "already exists" and mask the real reason).
+  if (inRes?.error && isEmailNotVerifiedError(inRes.error)) {
+    return { status: "email-not-verified" };
+  }
 
   // Sign-in failed — maybe this email is brand new. Try creating it.
   const upRes = await signUp
     .email({ email, password, name: "Anonymous" })
     .catch(() => null);
   if (upRes && !upRes.error) {
+    // With the verification gate on, sign-up succeeds but returns no
+    // session token until the email is verified — that's not the
+    // "session didn't stick" failure, it's the pending-verification
+    // state. (Gate off: sign-up always returns a token.)
+    const token = (upRes.data as { token?: string | null } | null)?.token;
+    if (token === null) return { status: "email-not-verified" };
     return (await sessionEstablished())
       ? { status: "signed-in", isNewAccount: true }
       : {
@@ -100,6 +153,9 @@ export async function signInOrSignUp(
           message:
             "Account created, but the session didn't stick. Try logging in again.",
         };
+  }
+  if (upRes?.error && isEmailNotVerifiedError(upRes.error)) {
+    return { status: "email-not-verified" };
   }
 
   const code = (upRes?.error?.code ?? "") as string;

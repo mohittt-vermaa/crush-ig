@@ -126,7 +126,14 @@ export default function Home() {
                     }
                   >
                     {myGroup ? (
-                      <GradientRing size={54}>
+                      <GradientRing
+                        size={54}
+                        colors={
+                          myGroup.hasCloseFriends
+                            ? ["#22C55E", "#15803D"]
+                            : undefined
+                        }
+                      >
                         <AliasAvatar alias={myGroup.alias} imageUrl={myGroup.avatarUrl} size={54} />
                       </GradientRing>
                     ) : (
@@ -154,7 +161,14 @@ export default function Home() {
                     router.push(`/story/${encodeURIComponent(g.alias)}`)
                   }
                 >
-                  <GradientRing size={54}>
+                  {/* Green ring when the group has a close-friends story
+                      (visible to me because I'm on their list). */}
+                  <GradientRing
+                    size={54}
+                    colors={
+                      g.hasCloseFriends ? ["#22C55E", "#15803D"] : undefined
+                    }
+                  >
                     <AliasAvatar alias={g.alias} imageUrl={g.avatarUrl} size={54} />
                   </GradientRing>
                   <Text style={styles.storyAlias} numberOfLines={1}>

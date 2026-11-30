@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   blockedPeerIds,
   handleRouteError,
+  isUuid,
   isBlockedEitherWay,
   jsonError,
   requireUser,
@@ -35,6 +36,7 @@ export async function GET(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid confession id.");
     const db = getDb();
 
     const post = await loadPost(id);
@@ -90,8 +92,9 @@ export async function POST(request: Request, { id }: { id: string }) {
     const auth = await requireUser(request);
     if ("error" in auth) return auth.error;
     const { user, profile } = auth;
+    if (!isUuid(id)) return jsonError(400, "Invalid confession id.");
 
-    if (!rateLimit(`comment:${user.id}`, 30, 60 * 60 * 1000)) {
+    if (!await rateLimit(`comment:${user.id}`, 30, 60 * 60 * 1000)) {
       return jsonError(429, "You're commenting too fast — try again in a bit.");
     }
 
