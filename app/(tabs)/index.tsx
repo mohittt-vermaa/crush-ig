@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { router, useFocusEffect } from "expo-router";
 import type { GenerateMetadataFunction } from "expo-router/server";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import {
   FlatList,
   Pressable,
@@ -39,6 +39,7 @@ export const generateMetadata: GenerateMetadataFunction = async (request) =>
   genericSiteMetadata(request);
 
 export default function Home() {
+  const listRef = useRef<FlatList<FeedPost>>(null);
   const query = useQuery({
     queryKey: ["feed"],
     queryFn: () => apiFetch<{ posts: FeedPost[] }>("/api/posts"),
@@ -71,9 +72,21 @@ export default function Home() {
     <View style={styles.screen}>
       {/* Top bar */}
       <View style={styles.topBar}>
-        <Text style={styles.wordmark}>
-          Crush <Text style={styles.wordmarkAccent}>IG</Text>
-        </Text>
+        <Pressable
+          onPress={() => {
+            // Logo = home: jump back to the top and pull fresh posts.
+            listRef.current?.scrollToOffset({ offset: 0, animated: true });
+            query.refetch();
+            storiesQuery.refetch();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Crush IG — back to the top of your feed"
+          hitSlop={6}
+        >
+          <Text style={styles.wordmark}>
+            Crush <Text style={styles.wordmarkAccent}>IG</Text>
+          </Text>
+        </Pressable>
         <View style={styles.topIcons}>
           <Pressable onPress={() => router.push("/activity")} hitSlop={10}>
             <Glyph name="heart" size={26} />
@@ -97,6 +110,7 @@ export default function Home() {
         />
       ) : (
         <FlatList
+          ref={listRef}
           data={query.data.posts}
           keyExtractor={(p) => p.id}
           refreshing={query.isRefetching}

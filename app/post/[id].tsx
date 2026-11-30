@@ -3,7 +3,6 @@ import { useVideoPlayer, VideoView } from "expo-video";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,7 +28,9 @@ import {
   ShareActions,
   Skeleton,
   timeAgo,
+  Toast,
   usePostToggles,
+  useToast,
 } from "../../lib/components";
 import { safetyProblem } from "../../lib/safety";
 import { theme } from "../../lib/theme";
@@ -137,6 +138,7 @@ function PostDetailBody({
   id: string;
 }) {
   const queryClient = useQueryClient();
+  const { toast, showToast } = useToast();
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [confirmDeletePost, setConfirmDeletePost] = useState(false);
@@ -199,8 +201,9 @@ function PostDetailBody({
         method: "POST",
         body: JSON.stringify({ postId: id, reason: "identifying_info" }),
       }),
-    onSuccess: () =>
-      Alert.alert("Reported", "Thanks — a moderator will take a look."),
+    // Toast, not Alert.alert — Alert is a no-op on web, so the report
+    // used to succeed silently there.
+    onSuccess: () => showToast("Reported — a moderator will take a look."),
     onError: (e) => setError((e as Error).message),
   });
 
@@ -490,6 +493,7 @@ function PostDetailBody({
       onCancel={() => setConfirmDeletePost(false)}
       onConfirm={() => remove.mutate()}
     />
+    <Toast toast={toast} />
     </>
   );
 }

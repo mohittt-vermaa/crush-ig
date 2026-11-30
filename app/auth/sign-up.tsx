@@ -15,8 +15,16 @@ import {
   signInWithGoogle,
   signUp,
 } from "../../lib/auth-client";
+import type { GenerateMetadataFunction } from "expo-router/server";
 import { Toast, useToast } from "../../lib/components";
+import { genericSiteMetadata } from "../../lib/site-metadata";
 import { usePalette } from "../../lib/theme-context";
+
+/** Server-only <title>/description for the web build. */
+export const generateMetadata: GenerateMetadataFunction = async (request) => ({
+  ...genericSiteMetadata(request),
+  title: "Sign up — Crush IG",
+});
 
 /**
  * Guided sign-up — the ONLY place accounts are created (split flows).

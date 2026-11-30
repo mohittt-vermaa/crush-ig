@@ -1,5 +1,13 @@
+import type { GenerateMetadataFunction } from "expo-router/server";
 import { ScrollView, StyleSheet, Text } from "react-native";
+import { genericSiteMetadata } from "../../lib/site-metadata";
 import { usePalette } from "../../lib/theme-context";
+
+/** Server-only <title>/description for the web build. */
+export const generateMetadata: GenerateMetadataFunction = async (request) => ({
+  ...genericSiteMetadata(request),
+  title: "Terms of Use — Crush IG",
+});
 
 /** Terms — plain language, matching the app's actual rules and filters. */
 export default function Terms() {

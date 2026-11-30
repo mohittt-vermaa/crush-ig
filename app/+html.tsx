@@ -27,6 +27,14 @@ export default function Root({ children }: { children: ReactNode }) {
         */}
         <ScrollViewStyleReset />
 
+        {/* Checklist hardening: the page itself must never scroll
+            sideways, whatever a screen renders inside the root. */}
+        <style
+          dangerouslySetInnerHTML={{
+            __html: "html, body { overflow-x: clip; }",
+          }}
+        />
+
         {/* Social/preview meta is per-route via generateMetadata (see
             app/index.tsx and app/c/[slug].tsx) — duplicating defaults
             here would emit two og:title tags and scrapers read the

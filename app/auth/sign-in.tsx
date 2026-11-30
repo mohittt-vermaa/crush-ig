@@ -16,8 +16,16 @@ import {
   signInOnly,
   signInWithGoogle,
 } from "../../lib/auth-client";
+import type { GenerateMetadataFunction } from "expo-router/server";
 import { Toast, useToast } from "../../lib/components";
+import { genericSiteMetadata } from "../../lib/site-metadata";
 import { usePalette } from "../../lib/theme-context";
+
+/** Server-only <title>/description for the web build. */
+export const generateMetadata: GenerateMetadataFunction = async (request) => ({
+  ...genericSiteMetadata(request),
+  title: "Log in — Crush IG",
+});
 
 /**
  * Log in — Instagram-style layout in Crush IG's own theme: wordmark,

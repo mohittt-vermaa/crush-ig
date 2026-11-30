@@ -1,6 +1,14 @@
 import { router } from "expo-router";
+import type { GenerateMetadataFunction } from "expo-router/server";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { genericSiteMetadata } from "../lib/site-metadata";
 import { usePalette } from "../lib/theme-context";
+
+/** Server-only <title>/description for the web build. */
+export const generateMetadata: GenerateMetadataFunction = async (request) => ({
+  ...genericSiteMetadata(request),
+  title: "Page not found — Crush IG",
+});
 
 /**
  * Branded 404 for any unmatched route (web URLs especially). The root

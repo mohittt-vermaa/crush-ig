@@ -28,6 +28,8 @@ import {
   GradientView,
   GridSkeleton,
   PostTile,
+  Toast,
+  useToast,
 } from "../../lib/components";
 import { categories, theme } from "../../lib/theme";
 
@@ -38,6 +40,7 @@ interface ExploreData {
 
 export default function Explore() {
   const queryClient = useQueryClient();
+  const { toast, showToast } = useToast();
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const [category, setCategory] = useState<string>("all");
@@ -98,10 +101,12 @@ export default function Explore() {
       );
       return { snapshots };
     },
-    onError: (_e, _alias, context) => {
+    onError: (e, _alias, context) => {
       context?.snapshots.forEach(([key, data]) => {
         queryClient.setQueryData(key, data);
       });
+      // The optimistic flip rolls back — say why, don't fail silently.
+      showToast((e as Error).message);
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["explore"] });
@@ -270,6 +275,7 @@ export default function Explore() {
           contentContainerStyle={{ paddingBottom: 24 }}
         />
       )}
+      <Toast toast={toast} />
     </View>
   );
 }
