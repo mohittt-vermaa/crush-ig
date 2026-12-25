@@ -7,10 +7,11 @@ import {
   requireUser,
 } from "../../lib/api-helpers";
 import { getDb } from "../../lib/db";
-import { posts, profiles } from "../../lib/db/schema";
 import {
   POST_CATEGORIES,
   POST_KINDS,
+  posts,
+  profiles,
   REEL_MOTIONS,
 } from "../../lib/db/schema";
 import { mediaFields, mediaPairingError } from "../../lib/media-fields";
