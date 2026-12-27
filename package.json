@@ -56,7 +56,7 @@
     "drizzle-kit": "^0.31.11",
     "eas-cli": "^27.11.0",
     "embedded-postgres": "^19.0.0-beta.20",
-    "eslint": "^9.0.0",
+    "eslint": "^10.17.0",
     "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
   },
