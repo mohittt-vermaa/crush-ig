@@ -1,6 +1,24 @@
 {
   "name": "crushconfess",
   "version": "1.0.0",
+  "description": "Consent-first anonymous crush confessions for iOS, Android, and web.",
+  "homepage": "https://crushconfess.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mohittt-vermaa/crush-ig.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mohittt-vermaa/crush-ig/issues"
+  },
+  "license": "MIT",
+  "keywords": [
+    "expo",
+    "react-native",
+    "consent-first",
+    "anonymous-confessions",
+    "drizzle",
+    "better-auth"
+  ],
   "main": "expo-router/entry",
   "dependencies": {
     "@better-auth/expo": "^1.7.29",
@@ -51,13 +69,15 @@
     "db:migrate": "bun run lib/db/migrate.ts",
     "db:seed": "bun run lib/db/seed.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "check": "bun run lint && bun run typecheck"
   },
   "private": true,
   "trustedDependencies": [
     "@embedded-postgres/linux-x64"
   ],
   "engines": {
-    "node": "22.x"
+    "node": "22.x",
+    "bun": ">=1.2.0"
   }
 }

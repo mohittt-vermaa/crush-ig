@@ -45,3 +45,5 @@ yarn-error.*
 
 # runtime logs
 *.log
+# Local tooling
+coverage/

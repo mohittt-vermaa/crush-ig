@@ -588,7 +588,7 @@ export default function Profile() {
       <Text style={styles.heading}>Claims you made</Text>
       {myClaims.length === 0 ? (
         <Text style={styles.empty}>
-          You haven't claimed a confession yet. See one that might be about
+          You haven&apos;t claimed a confession yet. See one that might be about
           you? Open it and tap “This might be me”.
         </Text>
       ) : (
@@ -613,7 +613,7 @@ export default function Profile() {
         <Text style={styles.label}>Safety guidelines</Text>
         <Text style={styles.bullet}>• Confessions are about your own feelings — describe someone vaguely (“the guy in my 9am lecture”), never by name, address, or location.</Text>
         <Text style={styles.bullet}>• Never share phone numbers, emails, social handles, or links — the app blocks them automatically.</Text>
-        <Text style={styles.bullet}>• Only claim a post if you think it's about YOU. You can only speak for yourself.</Text>
+        <Text style={styles.bullet}>• Only claim a post if you think it&apos;s about YOU. You can only speak for yourself.</Text>
         <Text style={styles.bullet}>• Chat stays anonymous. Revealing who you are is your choice, in your own words, only when you feel safe.</Text>
         <Text style={styles.bullet}>• Use Report and Block whenever something feels off.</Text>
       </View>

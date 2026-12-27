@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   FlatList,
   StyleSheet,
@@ -28,10 +28,11 @@ export default function Reels() {
     queryFn: () => apiFetch<{ posts: FeedPost[] }>("/api/reels"),
   });
 
-  const viewabilityConfig = useRef({
-    itemVisiblePercentThreshold: 60,
-  }).current;
-  const onViewableItemsChanged = useRef(
+  const viewabilityConfig = useMemo(
+    () => ({ itemVisiblePercentThreshold: 60 }),
+    [],
+  );
+  const onViewableItemsChanged = useCallback(
     ({
       viewableItems,
     }: {
@@ -41,7 +42,8 @@ export default function Reels() {
       if (first && typeof first.index === "number")
         setActiveIndex(first.index);
     },
-  ).current;
+    [],
+  );
 
   return (
     <View

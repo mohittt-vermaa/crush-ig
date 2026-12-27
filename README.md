@@ -1,5 +1,13 @@
 # Crush IG (CrushConfess)
 
+<p>
+  <a href="https://github.com/mohittt-vermaa/crush-ig/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mohittt-vermaa/crush-ig/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Expo SDK 58" src="https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo">
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=111">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green">
+</p>
+
 **Live app:** https://crushconfess.vercel.app
 **Android:** download the latest APK from [Releases](https://github.com/mohittt-vermaa/crush-ig/releases) — open it on your phone, allow "install from unknown sources" if asked, and it connects to the live backend with no setup.
 
@@ -93,6 +101,17 @@ bun install
 bun x expo start        # then press w for web, or scan the QR code in Expo Go
 ```
 
+## Development checks
+
+```bash
+bun install --frozen-lockfile
+bun run check        # Expo ESLint + strict TypeScript
+```
+
+CI runs the same check on every pull request and push to `main`. Dependency
+updates are proposed weekly by Dependabot; Expo SDK and React Native major
+upgrades are intentionally handled as coordinated migrations.
+
 ## Useful scripts
 
 ```bash
@@ -101,3 +120,10 @@ bun run db:migrate      # apply migrations (needs the real DATABASE_URL, above)
 bun run db:seed         # seed demo confessions
 bun run typecheck       # tsc --noEmit
 ```
+
+## Contributing
+
+Keep the consent-first model intact: no location/contact fields, no third-party
+identification, no endpoint that exposes another user's private details, and no
+weakening of `lib/safety.ts`, authentication, reporting, blocking, or rate
+limits. Run `bun run check` before opening a pull request.

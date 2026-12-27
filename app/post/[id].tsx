@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Pressable,
   ScrollView,
@@ -145,16 +145,33 @@ function PostDetailBody({
   const { width: windowWidth } = useWindowDimensions();
   const hasMedia = !!post.mediaUrl && !!post.mediaType;
   const toggles = usePostToggles(post);
-  const [following, setFollowing] = useState(post.authorFollowedByMe);
-  const [followerCount, setFollowerCount] = useState(
-    post.authorFollowerCount,
-  );
-
-  // Keep local follow state in sync when the post refetches.
-  useEffect(() => {
-    setFollowing(post.authorFollowedByMe);
-    setFollowerCount(post.authorFollowerCount);
-  }, [post.id, post.authorFollowedByMe, post.authorFollowerCount]);
+  // Optimistic follow state is an override tied to the server snapshot it
+  // was made against; a refetch with new server values wins automatically.
+  const [followOverride, setFollowOverride] = useState<{
+    postId: string;
+    baseFollowing: boolean;
+    baseFollowerCount: number;
+    following: boolean;
+    followerCount: number;
+  } | null>(null);
+  const overrideApplies =
+    followOverride?.postId === post.id &&
+    followOverride.baseFollowing === post.authorFollowedByMe &&
+    followOverride.baseFollowerCount === post.authorFollowerCount;
+  const following = overrideApplies
+    ? followOverride.following
+    : post.authorFollowedByMe;
+  const followerCount = overrideApplies
+    ? followOverride.followerCount
+    : post.authorFollowerCount;
+  const setFollowState = (nextFollowing: boolean, nextCount: number) =>
+    setFollowOverride({
+      postId: post.id,
+      baseFollowing: post.authorFollowedByMe,
+      baseFollowerCount: post.authorFollowerCount,
+      following: nextFollowing,
+      followerCount: nextCount,
+    });
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["post", id] });
@@ -229,19 +246,16 @@ function PostDetailBody({
     // Optimistic: flip label + count the moment it's tapped.
     onMutate: () => {
       const prev = { following, followerCount };
-      setFollowing(!following);
-      setFollowerCount((c) => c + (following ? -1 : 1));
+      setFollowState(!following, followerCount + (following ? -1 : 1));
       return prev;
     },
     onSuccess: (data) => {
-      setFollowing(data.following);
-      setFollowerCount(data.followerCount);
+      setFollowState(data.following, data.followerCount);
       queryClient.invalidateQueries({ queryKey: ["my"] });
     },
     onError: (e, _vars, prev) => {
       if (prev) {
-        setFollowing(prev.following);
-        setFollowerCount(prev.followerCount);
+        setFollowState(prev.following, prev.followerCount);
       }
       setError((e as Error).message);
     },
@@ -442,7 +456,7 @@ function PostDetailBody({
         <View style={styles.card}>
           <Text style={styles.heading}>Think this might be about you?</Text>
           <Text style={styles.muted}>
-            Claim it by describing only yourself (e.g. “I'm the one with the
+            Claim it by describing only yourself (e.g. “I&apos;m the one with the
             blue backpack”). Never share contact details or location.
           </Text>
           <TextInput

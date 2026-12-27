@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { apiFetch, type FeedPost } from "../lib/api";
 import { EmptyView, ErrorView, LoadingView } from "../lib/components";
@@ -22,7 +22,7 @@ export default function ReelsWeb() {
     queryKey: ["reels"],
     queryFn: () => apiFetch<{ posts: FeedPost[] }>("/api/reels"),
   });
-  const posts = query.data?.posts ?? [];
+  const posts = useMemo(() => query.data?.posts ?? [], [query.data]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
 
